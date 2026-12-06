@@ -24,7 +24,9 @@ readable and writable only by its own signed-in, allowed user.
 
 ## Where numbers come from
 
-Nutrition labels read from the photo; otherwise Claude's estimate. When a restaurant is set
-("Eating at"), the reader may search the web for that place's published nutrition.
-Nearby restaurants come from OpenStreetMap (Overpass API); your coordinates are sent there only
-when you tap "Eating at" or "Find places near me".
+Nutrition labels read from the photo; otherwise Claude's estimate.
+
+Location is checked silently with every photo once permission is given. Restaurants within 150 m
+come from OpenStreetMap (Overpass API), which receives your coordinates. The reader gets that list,
+decides whether the food came from one of them, and may search the web (up to three searches) for
+that place's published nutrition. No restaurants nearby, or a failed check, means a plain reading.

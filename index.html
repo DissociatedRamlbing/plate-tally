@@ -240,7 +240,7 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
       <ul class="meals" id="meals"></ul>
     </div>
     <p class="note" id="homeNote" role="status"></p>
-    <button class="goal" id="placeLine" type="button" style="align-self:center">Eating at: not set &#8250;</button>
+    <button class="goal" id="locLine" type="button" style="align-self:center" hidden>Turn on location for restaurant lookup &#8250;</button>
     <div class="dock">
       <button class="secondary" id="addOpen" type="button">Add by name</button>
       <label class="primary" id="shoot" for="pick" role="button" tabindex="0">Photograph food</label>
@@ -395,22 +395,6 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
   </div>
 </div>
 
-<div class="fix" id="place" role="dialog" aria-modal="true" aria-labelledby="placeTitle">
-  <div class="fix-box">
-    <h3 id="placeTitle">Where are you eating?</h3>
-    <div class="q-t" id="placeStatus" role="status"></div>
-    <div class="chips" id="placeChips"></div>
-    <label class="vh" for="placeOther">Another place</label>
-    <input id="placeOther" type="text" maxlength="60" placeholder="Another place, e.g. Bob's Burgers" autocomplete="off">
-    <div class="row">
-      <button class="go" id="placeUse" type="button">Use this name</button>
-      <button id="placeNear" type="button">Find places near me</button>
-      <button id="placeNone" type="button">Home or no restaurant</button>
-      <button id="placeClose" type="button">Cancel</button>
-    </div>
-  </div>
-</div>
-
 <div class="fix" id="add" role="dialog" aria-modal="true" aria-labelledby="addTitle">
   <div class="fix-box">
     <h3 id="addTitle">Add without a photo</h3>
@@ -494,7 +478,8 @@ function normalize(raw) {
     source,
     basis: String(raw.basis || 'what is shown').slice(0, 60),
     base, low, high, questions, fraction, count: 1,
-    usual: Math.max(0, Math.round(num(raw.usual)))
+    usual: Math.max(0, Math.round(num(raw.usual))),
+    place: raw.place == null ? '' : String(raw.place).slice(0, 60)
   };
 }
 
@@ -590,6 +575,12 @@ function macroBreakdown(entries, key) {
   }).filter(s => s.id !== 'snacks' || s.logged);
 }
 
+function metersBetween(a, b) {
+  const rad = x => x * Math.PI / 180;
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lon - a.lon) / 2) ** 2;
+  return 2 * 6371000 * Math.asin(Math.sqrt(h));
+}
+
 /* Nearest named places from an OpenStreetMap Overpass reply, closest first. */
 function nearest(elements, lat, lon, max) {
   const rad = x => x * Math.PI / 180;
@@ -650,7 +641,9 @@ function buildPrompt(hint, now, hasPhoto, known) {
       : 'You are the estimating step of a calorie and macro tracking app. There is no photo. The user describes ONE thing they ate or drank: "' + said + '". Never use source "label". Use "brand" for a named chain or brand item, otherwise "estimate" with a typical portion, and set basis to the amount described.',
     'Local time: ' + now + '.',
     hasPhoto && said ? 'The user says: "' + said + '". Trust this over your own reading of the photo.' : '',
-    known && known.place ? 'The user is eating at: "' + clean(known.place.name) + '"' + (known.place.kind ? ' (' + clean(known.place.kind) + ')' : '') + '. If what they ate is an item this place sells and the place publishes nutrition, use source "brand" with the published numbers for that exact item and size; if you can search the web, find the official nutrition page first, with at most two searches. If nothing is published, use the place and its menu description to sharpen an "estimate".' : '',
+    known && known.near && known.near.length ? 'Location: right now the user is within 150 m of these places that serve food, closest first: '
+      + known.near.map((n, i) => (i + 1) + '. ' + clean(n.name) + (n.kind ? ' (' + clean(n.kind) + ')' : '') + ', ' + Math.round(n.m) + ' m').join('; ')
+      + '. Decide whether what they ate most likely came from one of these places (wrapper, logo, cup, tray, tableware, kind of dish) or was packaged or made at home. If it came from one, set "place" to that name exactly as listed. When that place publishes nutrition, use source "brand" with the published numbers for that exact item and size; if you can search the web, look up the official nutrition for the likeliest place first, then the other candidates, with at most three searches. If nothing is published, use the place and its menu to sharpen an "estimate". If the food did not come from any of them, set "place" to null and ignore the list.' : '',
     '',
     'Pick the best source and say which one you used:',
     '- "label": a nutrition panel is readable. Use its numbers exactly. If the whole package amount can be worked out, report the WHOLE package and set basis like "the whole package (3 servings)". Otherwise report one serving and set basis like "1 serving (28 g)".',
@@ -667,12 +660,12 @@ function buildPrompt(hint, now, hasPhoto, known) {
     memory.join('\n'),
     '',
     'Reply with only one JSON object in this shape:',
-    '{"name":"Grilled chicken salad","source":"estimate","basis":"the bowl shown","kcal":410,"protein_g":38,"carbs_g":14,"fiber_g":5,"fiber_soluble_g":1.5,"fiber_insoluble_g":3.5,"fat_g":22,"alcohol_g":0,"saturated_fat_g":4,"added_sugar_g":2,"low_kcal":340,"high_kcal":520,"default_fraction":1,"usual":null,"questions":[{"prompt":"Dressing?","default":1,"options":[{"label":"None","mult":1,"add":{"kcal":-120,"protein_g":0,"carbs_g":-2,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":-13,"alcohol_g":0}},{"label":"Vinaigrette","mult":1,"add":{"kcal":0,"protein_g":0,"carbs_g":0,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":0,"alcohol_g":0}},{"label":"Ranch","mult":1,"add":{"kcal":60,"protein_g":0,"carbs_g":1,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":7,"alcohol_g":0}}]}]}'
+    '{"name":"Grilled chicken salad","source":"estimate","basis":"the bowl shown","kcal":410,"protein_g":38,"carbs_g":14,"fiber_g":5,"fiber_soluble_g":1.5,"fiber_insoluble_g":3.5,"fat_g":22,"alcohol_g":0,"saturated_fat_g":4,"added_sugar_g":2,"low_kcal":340,"high_kcal":520,"default_fraction":1,"usual":null,"place":null,"questions":[{"prompt":"Dressing?","default":1,"options":[{"label":"None","mult":1,"add":{"kcal":-120,"protein_g":0,"carbs_g":-2,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":-13,"alcohol_g":0}},{"label":"Vinaigrette","mult":1,"add":{"kcal":0,"protein_g":0,"carbs_g":0,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":0,"alcohol_g":0}},{"label":"Ranch","mult":1,"add":{"kcal":60,"protein_g":0,"carbs_g":1,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":7,"alcohol_g":0}}]}]}'
   ].filter(l => l !== '').join('\n');
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = { normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, calcTargets, macroBreakdown, MACROS, nearest, parseLoose };
+  module.exports = { normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, calcTargets, macroBreakdown, MACROS, nearest, parseLoose, metersBetween };
   return;
 }
 
@@ -740,7 +733,7 @@ const ai = {
       r = await fetch(READ_URL, {
         method: 'POST', signal,
         headers: { 'Content-Type': 'application/json', apikey: SUPABASE_KEY, Authorization: 'Bearer ' + session.access_token },
-        body: JSON.stringify({ prompt: buildPrompt(hint, now, files.length > 0, known), images, search: !!(known && known.place) })
+        body: JSON.stringify({ prompt: buildPrompt(hint, now, files.length > 0, known), images, search: !!(known && known.near && known.near.length) })
       });
     } catch (e) { throw { code: e && e.name === 'AbortError' ? 'cancelled' : 'upstream_error' }; }
     const body = await r.json().catch(() => ({}));
@@ -778,13 +771,11 @@ const today = () => dayKey(new Date());
 const whole = x => String(Math.round(x));
 const state = { day: today(), entries: [], draft: null, alt: null, files: [], urls: [], hint: '', openMeal: null, loadSeq: 0, editing: null,
   history: [], answers: [], known: Promise.resolve(), profile: null, form: null,
-  place: null, placeAt: 0, places: [], near: [], email: '' };
+  locOn: false, near: [], nearAt: 0, nearPos: null, nearP: Promise.resolve([]), email: '' };
 const nowMeal = () => mealForHour(new Date().getHours() + new Date().getMinutes() / 60);
 let ctl = null;
 
-const savePrefs = () => store.setPrefs({ type: 'prefs', answers: state.answers, profile: state.profile, places: state.places });
-const PLACE_TTL = 2 * 3600 * 1000;
-const currentPlace = () => (state.place && Date.now() - state.placeAt < PLACE_TTL ? state.place : null);
+const savePrefs = () => store.setPrefs({ type: 'prefs', answers: state.answers, profile: state.profile });
 function show(id) {
   ['signin', 'home', 'busy', 'result', 'meal', 'targets'].forEach(v => $(v).classList.toggle('on', v === id));
 }
@@ -877,9 +868,13 @@ async function startReading(files, hint) {
   const list = usuals(state.history, 15);
   ctl = new AbortController();
   try {
-    const raw = await ai.read(files, hint, ctl.signal, { usuals: list, answers: state.answers, place: currentPlace() });
+    /* where the user is right now; an edit of an old item never uses it */
+    const near = state.editing ? [] : await withTimeout(state.nearP, 7000).catch(() => []);
+    const raw = await ai.read(files, hint, ctl.signal, { usuals: list, answers: state.answers, near });
     const d = normalize(raw);
-    if (raw && raw._searched && d.source === 'brand') d.source = 'menu';
+    const hit = near.find(n => n.name.toLowerCase() === d.place.trim().toLowerCase());
+    d.place = hit ? hit.name : '';
+    if (raw && raw._searched && d.source === 'brand' && d.place) d.source = 'menu';
     if (d.error) return fail(d.error + (files.length ? ' Try another photo.' : ' Try describing it another way.'));
     if (!files.length && d.source === 'estimate') d.source = 'text';
     d.meal = state.editing && state.draft ? state.draft.meal : nowMeal();
@@ -915,7 +910,7 @@ function renderResult() {
   const th = $('rThumb'); th.hidden = !state.urls.length; if (state.urls.length) th.src = state.urls[0];
   $('rName').textContent = d.name;
   const pill = $('rSource'); pill.textContent = SOURCES[d.source]; pill.classList.toggle('est', d.source === 'estimate' || d.source === 'text');
-  if (d.source === 'brand' || d.source === 'menu') { const cp = currentPlace(); if (cp) pill.textContent += ' \u00B7 ' + cp.name.slice(0, 22); }
+  if (d.place && (d.source === 'brand' || d.source === 'menu' || d.source === 'estimate')) pill.textContent += ' \u00B7 ' + d.place.slice(0, 22);
   $('rKcal').textContent = whole(v.kcal);
   $('rP').textContent = whole(v.p); $('rC').textContent = whole(v.c);
   $('rF').textContent = whole(v.f); $('rA').textContent = whole(v.alc);
@@ -952,7 +947,7 @@ async function confirmDraft() {
   const r1 = x => Math.round(x * 10) / 10;
   const entry = {
     id: 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
-    type: 'entry', day: state.day, meal: d.meal, at: Date.now(), place: currentPlace() ? currentPlace().name : '',
+    type: 'entry', day: state.day, meal: d.meal, at: Date.now(), place: d.place || '',
     name: d.name, source: d.source, basis: d.basis, fraction: d.fraction, count: d.count,
     kcal: r1(v.kcal), p: r1(v.p), c: r1(v.c), fib: r1(v.fib), fs: r1(v.fs), fi: r1(v.fi), f: r1(v.f), alc: r1(v.alc), sf: r1(v.sf), as: r1(v.as), low: r1(v.low), high: r1(v.high)
   };
@@ -1142,32 +1137,59 @@ $('tSave').addEventListener('click', async () => {
 buildMeals();
 renderHome();
 
-function renderPlace() {
-  const p = currentPlace();
-  $('placeLine').textContent = 'Eating at: ' + (p ? p.name : 'not set') + ' \u203A';
+/* ----- location: checked silently with every photo once permission is given ----- */
+const getPos = () => new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej,
+  { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }));   /* always a fresh fix, never a remembered one */
+const saveLoc = v => { try { localStorage.setItem('platetally.loc', v); } catch (e) { /* this visit only */ } };
+function renderLoc() {
+  const b = $('locLine');
+  b.hidden = state.locOn || !navigator.geolocation;
 }
+async function locate() {
+  if (!state.locOn || !navigator.geolocation) return [];
+  let pos;
+  try { pos = await getPos(); }
+  catch (e) { if (e && e.code === 1) { state.locOn = false; saveLoc('off'); renderLoc(); } return []; }
+  const here = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+  /* same spot as a lookup in the last 10 minutes: reuse it */
+  if (state.nearPos && Date.now() - state.nearAt < 600000 && metersBetween(state.nearPos, here) < 40) return state.near;
+  const f = '[amenity~"^(restaurant|fast_food|cafe|bar|pub|food_court|ice_cream)$"][name]';
+  const q = '[out:json][timeout:8];(node(around:150,' + here.lat + ',' + here.lon + ')' + f + ';way(around:150,' + here.lat + ',' + here.lon + ')' + f + ';);out center 30;';
+  const r = await withTimeout(fetch('https://overpass-api.de/api/interpreter', {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(q)
+  }), 9000);
+  state.near = nearest((await r.json()).elements, here.lat, here.lon, 8);
+  state.nearPos = here; state.nearAt = Date.now();
+  return state.near;
+}
+/* A failed check means "no restaurants", never the list from somewhere else. */
+const refreshNear = () => { state.nearP = locate().catch(() => []); return state.nearP; };
+
 let started = false;
 function start(session) {
   if (started) return;
   started = true;
   store.uid = session.user.id; state.email = session.user.email || '';
-  try {
-    const saved = JSON.parse(localStorage.getItem('platetally.place') || 'null');
-    if (saved && saved.p && saved.at) { state.place = saved.p; state.placeAt = saved.at; }
-  } catch (e) { /* no saved place */ }
-  renderPlace();
+  try { state.locOn = localStorage.getItem('platetally.loc') === 'on'; } catch (e) { /* off */ }
+  renderLoc();
+  if (navigator.permissions && navigator.permissions.query) {
+    navigator.permissions.query({ name: 'geolocation' }).then(s => {
+      if (s.state === 'granted') { state.locOn = true; saveLoc('on'); }
+      if (s.state === 'denied') state.locOn = false;
+      renderLoc(); refreshNear();
+    }).catch(() => refreshNear());
+  } else refreshNear();
   show('home');
   state.known = Promise.all([store.history(), store.getPrefs()]).then(([hist, prefs]) => {
     state.history = hist;
     state.answers = Array.isArray(prefs.answers) ? prefs.answers : [];
     state.profile = prefs.profile && typeof prefs.profile === 'object' ? prefs.profile : null;
-    state.places = Array.isArray(prefs.places) ? prefs.places : [];
     renderHome();
   }).catch(() => {});
   loadDay();
 }
 
-const closeSheets = () => { ['fix', 'add', 'place', 'macro'].forEach(id => $(id).classList.remove('on')); };
+const closeSheets = () => { ['fix', 'add', 'macro'].forEach(id => $(id).classList.remove('on')); };
 const picked = (id, max, then) => $(id).addEventListener('change', e => {
   const files = Array.from(e.target.files || []).slice(0, max);
   e.target.value = '';
@@ -1232,66 +1254,18 @@ $('fixGo').addEventListener('click', () => {
 });
 $('hint').addEventListener('keydown', e => { if (e.key === 'Enter') $('fixGo').click(); });
 
-/* ----- where you are eating ----- */
-function placeStatus(t) { $('placeStatus').textContent = t; }
-function setPlace(p) {
-  state.place = p; state.placeAt = Date.now();
-  try { localStorage.setItem('platetally.place', JSON.stringify({ p, at: state.placeAt })); } catch (e) { /* session only */ }
-  if (p) {
-    state.places = [p].concat(state.places.filter(x => x.name.toLowerCase() !== p.name.toLowerCase())).slice(0, 8);
-    state.known.then(() => savePrefs()).catch(() => {});
+/* ----- location hooks ----- */
+$('locLine').addEventListener('click', async () => {
+  note('homeNote', 'Asking for your location\u2026');
+  try { await getPos(); state.locOn = true; saveLoc('on'); renderLoc(); refreshNear(); note('homeNote', 'Location is on. It is checked with each photo.'); }
+  catch (e) {
+    note('homeNote', e && e.code === 1 ? 'Location is blocked for this site. Allow it in your browser settings, then tap again.'
+      : 'Your location could not be found. Try again outdoors or near a window.', true);
   }
-  renderPlace(); closeSheets();
-}
-function renderPlaceChips() {
-  const box = $('placeChips'); box.textContent = '';
-  const cur = currentPlace(), names = new Set();
-  const add = (p, label) => {
-    const k = p.name.toLowerCase(); if (names.has(k)) return; names.add(k);
-    box.append(chip(label, !!cur && cur.name.toLowerCase() === k, () => setPlace({ name: p.name, kind: p.kind || '' })));
-  };
-  state.near.forEach(p => add(p, p.name.slice(0, 24) + ' \u00B7 ' + Math.round(p.m) + ' m'));
-  state.places.forEach(p => add(p, p.name.slice(0, 28)));
-}
-async function findNear() {
-  if (!navigator.geolocation) { placeStatus('This browser cannot share location. Type the place name instead.'); return; }
-  placeStatus('Finding where you are\u2026');
-  let pos;
-  try {
-    pos = await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej,
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }));
-  } catch (e) {
-    placeStatus(e && e.code === 1 ? 'Location is turned off for this site. Type the place name instead.'
-      : 'Your location could not be found. Type the place name instead.');
-    return;
-  }
-  placeStatus('Looking for restaurants nearby\u2026');
-  const lat = pos.coords.latitude, lon = pos.coords.longitude;
-  const f = '[amenity~"^(restaurant|fast_food|cafe|bar|pub|food_court|ice_cream)$"][name]';
-  const q = '[out:json][timeout:8];(node(around:150,' + lat + ',' + lon + ')' + f + ';way(around:150,' + lat + ',' + lon + ')' + f + ';);out center 30;';
-  try {
-    const r = await withTimeout(fetch('https://overpass-api.de/api/interpreter', {
-      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(q)
-    }), 12000);
-    state.near = nearest((await r.json()).elements, lat, lon, 8);
-  } catch (e) { placeStatus('The place lookup did not answer. Type the place name instead.'); return; }
-  placeStatus(state.near.length ? 'Nearby, closest first' : 'No restaurants found within 150 m. Type the name instead.');
-  renderPlaceChips();
-}
-$('placeLine').addEventListener('click', () => {
-  $('placeOther').value = ''; placeStatus(''); renderPlaceChips();
-  $('place').classList.add('on');
-  findNear();
 });
-$('placeNear').addEventListener('click', findNear);
-$('placeNone').addEventListener('click', () => setPlace(null));
-$('placeClose').addEventListener('click', closeSheets);
-$('placeUse').addEventListener('click', () => {
-  const name = $('placeOther').value.trim();
-  if (!name) { $('placeOther').focus(); return; }
-  setPlace({ name: name.slice(0, 60), kind: '' });
-});
-$('placeOther').addEventListener('keydown', e => { if (e.key === 'Enter') $('placeUse').click(); });
+/* start the check the moment a photo or description is begun, so it is ready when the reading starts */
+['shoot', 'fixRetake', 'fixMore', 'addLib', 'addGo', 'addOpen'].forEach(id => $(id).addEventListener('click', refreshNear));
+document.addEventListener('visibilitychange', () => { if (!document.hidden && started) refreshNear(); });
 
 /* ----- sign in and out ----- */
 const authCopy = e => {

@@ -58,8 +58,8 @@ Deno.serve(async (req: Request) => {
     max_tokens: 2000,
     messages: [{ role: "user", content }],
   };
-  // Only when the user said where they are eating: let Claude look up that place's published nutrition.
-  if (body.search === true) payload.tools = [{ type: "web_search_20250305", name: "web_search", max_uses: 2 }];
+  // Only when restaurants are within 150 m of the user: let Claude look up their published nutrition.
+  if (body.search === true) payload.tools = [{ type: "web_search_20250305", name: "web_search", max_uses: 3 }];
 
   let r: Response;
   try {
