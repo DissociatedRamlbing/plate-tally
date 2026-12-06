@@ -255,7 +255,7 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
     <div class="thumbs" id="thumbs"></div>
     <h2 class="title" id="busyTitle" style="font-size:28px">Reading your photo</h2>
     <div class="bar" aria-hidden="true"><i></i></div>
-    <p class="note">Usually 10 to 60 seconds.</p>
+    <p class="note" id="busyNote">Usually 10 to 60 seconds.</p>
     <button class="secondary" id="stop" type="button">Stop</button>
   </section>
 
@@ -643,7 +643,7 @@ function buildPrompt(hint, now, hasPhoto, known) {
     hasPhoto && said ? 'The user says: "' + said + '". Trust this over your own reading of the photo.' : '',
     known && known.near && known.near.length ? 'Location: right now the user is within 150 m of these places that serve food, closest first: '
       + known.near.map((n, i) => (i + 1) + '. ' + clean(n.name) + (n.kind ? ' (' + clean(n.kind) + ')' : '') + ', ' + Math.round(n.m) + ' m').join('; ')
-      + '. Decide whether what they ate most likely came from one of these places (wrapper, logo, cup, tray, tableware, kind of dish) or was packaged or made at home. If it came from one, set "place" to that name exactly as listed. When that place publishes nutrition, use source "brand" with the published numbers for that exact item and size; if you can search the web, look up the official nutrition for the likeliest place first, then the other candidates, with at most three searches. If nothing is published, use the place and its menu to sharpen an "estimate". If the food did not come from any of them, set "place" to null and ignore the list.' : '',
+      + '. Decide whether what they ate most likely came from one of these places (wrapper, logo, cup, tray, tableware, kind of dish) or was packaged or made at home. If you can search the web and the food is not plainly packaged or home-made, look this item up at every listed place, one search per place (its menu and official nutrition), before you decide; then choose the place whose menu fits what is in the photo best. If it came from one, set "place" to that name exactly as listed. When that place publishes nutrition, use source "brand" with the published numbers for that exact item and size. If nothing is published, use the place and its menu to sharpen an "estimate". If the food did not come from any of them, set "place" to null and ignore the list.' : '',
     '',
     'Pick the best source and say which one you used:',
     '- "label": a nutrition panel is readable. Use its numbers exactly. If the whole package amount can be worked out, report the WHOLE package and set basis like "the whole package (3 servings)". Otherwise report one serving and set basis like "1 serving (28 g)".',
@@ -733,7 +733,7 @@ const ai = {
       r = await fetch(READ_URL, {
         method: 'POST', signal,
         headers: { 'Content-Type': 'application/json', apikey: SUPABASE_KEY, Authorization: 'Bearer ' + session.access_token },
-        body: JSON.stringify({ prompt: buildPrompt(hint, now, files.length > 0, known), images, search: !!(known && known.near && known.near.length) })
+        body: JSON.stringify({ prompt: buildPrompt(hint, now, files.length > 0, known), images, search: known && known.near ? known.near.length : 0 })
       });
     } catch (e) { throw { code: e && e.name === 'AbortError' ? 'cancelled' : 'upstream_error' }; }
     const body = await r.json().catch(() => ({}));
@@ -860,6 +860,7 @@ async function startReading(files, hint) {
   });
   state.hint = hint;
   $('busyTitle').textContent = files.length ? 'Reading your photo' : 'Working it out';
+  $('busyNote').textContent = 'Usually 10 to 60 seconds.';
   show('busy');
   await ai.ready;
   if (!ai.fn) return fail('Estimating is not available in this view. Open Plate Tally inside Claude.');
@@ -870,6 +871,8 @@ async function startReading(files, hint) {
   try {
     /* where the user is right now; an edit of an old item never uses it */
     const near = state.editing ? [] : await withTimeout(state.nearP, 7000).catch(() => []);
+    $('busyNote').textContent = near.length ? 'Checking ' + near.length + (near.length === 1 ? ' restaurant' : ' restaurants') + ' nearby. This can take a minute or two.'
+      : 'Usually 10 to 60 seconds.';
     const raw = await ai.read(files, hint, ctl.signal, { usuals: list, answers: state.answers, near });
     const d = normalize(raw);
     const hit = near.find(n => n.name.toLowerCase() === d.place.trim().toLowerCase());

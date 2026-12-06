@@ -28,5 +28,5 @@ Nutrition labels read from the photo; otherwise Claude's estimate.
 
 Location is checked silently with every photo once permission is given. Restaurants within 150 m
 come from OpenStreetMap (Overpass API), which receives your coordinates. The reader gets that list,
-decides whether the food came from one of them, and may search the web (up to three searches) for
-that place's published nutrition. No restaurants nearby, or a failed check, means a plain reading.
+looks the item up at each of them on the web (one search per place, up to eight), and uses the
+published nutrition of the place that fits. No restaurants nearby, or a failed check, means a plain reading.

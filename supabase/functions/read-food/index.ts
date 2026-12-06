@@ -10,6 +10,7 @@ const DAILY_CAP = 100; // readings per person per day (UTC)
 const MAX_PROMPT = 30000; // characters
 const MAX_IMAGE = 7_000_000; // base64 characters, about 5 MB
 const TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+const MAX_PLACES = 8; // nearby restaurants looked up per reading
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -58,26 +59,37 @@ Deno.serve(async (req: Request) => {
     max_tokens: 2000,
     messages: [{ role: "user", content }],
   };
-  // Only when restaurants are within 150 m of the user: let Claude look up their published nutrition.
-  if (body.search === true) payload.tools = [{ type: "web_search_20250305", name: "web_search", max_uses: 3 }];
+  // Restaurants within 150 m of the user: one web search per place, so Claude can look the item up at each.
+  const places = Math.min(MAX_PLACES, Math.max(0, Math.floor(Number(body.search) || 0)));
+  if (places > 0) payload.tools = [{ type: "web_search_20250305", name: "web_search", max_uses: places }];
 
-  let r: Response;
-  try {
-    r = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-  } catch (e) {
-    console.error("anthropic fetch failed", String(e));
-    return reply(502, { code: "upstream_error" });
-  }
-  if (!r.ok) {
-    console.error("anthropic", r.status, (await r.text()).slice(0, 500));
-    return reply(502, { code: r.status === 429 || r.status === 529 ? "busy" : "upstream_error" });
+  const messages = payload.messages as unknown[];
+  // deno-lint-ignore no-explicit-any
+  let out: any = null;
+  let searched = false;
+  // A long run of searches can pause; hand the partial turn back and let Claude finish.
+  for (let round = 0; round < 4; round++) {
+    let r: Response;
+    try {
+      r = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    } catch (e) {
+      console.error("anthropic fetch failed", String(e));
+      return reply(502, { code: "upstream_error" });
+    }
+    if (!r.ok) {
+      console.error("anthropic", r.status, (await r.text()).slice(0, 500));
+      return reply(502, { code: r.status === 429 || r.status === 529 ? "busy" : "upstream_error" });
+    }
+    out = await r.json();
+    if (Array.isArray(out.content) && out.content.some((b: { type: string }) => b.type === "server_tool_use")) searched = true;
+    if (out.stop_reason !== "pause_turn") break;
+    messages.push({ role: "assistant", content: out.content });
   }
 
-  const out = await r.json();
   const blocks: { type: string; text?: string }[] = Array.isArray(out.content) ? out.content : [];
   // With a web search, the answer is the text that follows the last search result.
   let from = 0;
@@ -87,5 +99,5 @@ Deno.serve(async (req: Request) => {
   const text = blocks.slice(from).filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
   if (out.stop_reason === "refusal") return reply(422, { code: "refused" });
   if (!text.trim()) return reply(502, { code: "empty_completion" });
-  return reply(200, { text, searched: blocks.some((b) => b.type === "server_tool_use") });
+  return reply(200, { text, searched });
 });
