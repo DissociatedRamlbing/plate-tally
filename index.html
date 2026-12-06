@@ -241,12 +241,14 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
     </div>
     <p class="note" id="homeNote" role="status"></p>
     <button class="goal" id="locLine" type="button" style="align-self:center" hidden>Turn on location for restaurant lookup &#8250;</button>
+    <button class="goal" id="measureLine" type="button" style="align-self:center">Set up my hand and dishes &#8250;</button>
     <div class="dock">
       <button class="secondary" id="addOpen" type="button">Add by name</button>
       <label class="primary" id="shoot" for="pick" role="button" tabindex="0">Photograph food</label>
       <input class="vh" id="pick" type="file" accept="image/*" capture="environment">
       <input class="vh" id="pickMore" type="file" accept="image/*" capture="environment">
       <input class="vh" id="pickLib" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple>
+      <input class="vh" id="pickDish" type="file" accept="image/*" capture="environment">
     </div>
   </section>
 
@@ -355,6 +357,34 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
     </div>
   </section>
 
+  <!-- MEASURE: hand sizes and known dishes, used as rulers -->
+  <section id="measure" class="view" aria-label="Measuring tools">
+    <div class="sheet">
+      <div class="head">
+        <h2 class="title" style="font-size:28px">Measuring tools</h2>
+        <div class="nav"><button id="mBack" type="button" style="font-size:14px">Back</button></div>
+      </div>
+      <div class="rule thick"></div>
+      <div class="form">
+        <div class="fld s6"><div class="q-t" id="unitT">Units</div>
+          <div class="chips" id="unitChips" role="group" aria-labelledby="unitT"></div></div>
+        <div class="fld s6"><div class="q-t">My hand. A finger beside the food becomes a ruler.</div></div>
+        <div class="fld s3"><label for="hIndex">Index finger length</label><input id="hIndex" type="text" inputmode="decimal" maxlength="6" autocomplete="off"></div>
+        <div class="fld s3"><label for="hWidth">Index finger width</label><input id="hWidth" type="text" inputmode="decimal" maxlength="6" autocomplete="off"></div>
+        <div class="fld s3"><label for="hThumb">Thumb length</label><input id="hThumb" type="text" inputmode="decimal" maxlength="6" autocomplete="off"></div>
+        <div class="fld s3"><label for="hSpan">Thumb tip to index tip</label><input id="hSpan" type="text" inputmode="decimal" maxlength="6" autocomplete="off"></div>
+      </div>
+      <div class="rule mid" style="margin-top:8px"></div>
+      <div class="q-t" style="margin-top:2px">My dishes. Tap one to change it.</div>
+      <div class="grow"><ul class="items" id="dishList"></ul></div>
+    </div>
+    <p class="note" id="mNote" role="status"></p>
+    <div class="dock">
+      <button class="secondary" id="dishAdd" type="button">Add a dish</button>
+      <button class="primary" id="mSave" type="button">Save</button>
+    </div>
+  </section>
+
   <!-- MEAL: items in one meal -->
   <section id="meal" class="view" aria-label="Meal items">
     <div class="sheet">
@@ -392,6 +422,26 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
     <div class="sub" id="macroSub"></div>
     <div class="grow" id="macroBody"></div>
     <div class="row"><button class="go" id="macroClose" type="button">Close</button></div>
+  </div>
+</div>
+
+<div class="fix" id="dish" role="dialog" aria-modal="true" aria-labelledby="dishTitle">
+  <div class="fix-box">
+    <h3 id="dishTitle">Dish</h3>
+    <div class="q-t" id="dishStatus" role="status"></div>
+    <div class="chips" id="dishType" role="group" aria-label="Kind of dish"></div>
+    <div class="form">
+      <div class="fld s6"><label for="dName">Name</label><input id="dName" type="text" maxlength="30" placeholder="e.g. Cereal bowl" autocomplete="off"></div>
+      <div class="fld s6"><label for="dLook">What it looks like</label><input id="dLook" type="text" maxlength="60" placeholder="e.g. white, blue rim, deep" autocomplete="off"></div>
+      <div class="fld s3"><label for="dDiam" id="dDiamL">Width across the top</label><input id="dDiam" type="text" inputmode="decimal" maxlength="6" autocomplete="off"></div>
+      <div class="fld s3"><label for="dCap" id="dCapL">Holds, to the brim</label><input id="dCap" type="text" inputmode="decimal" maxlength="6" autocomplete="off"></div>
+    </div>
+    <div class="row">
+      <button class="go" id="dishSave" type="button">Save dish</button>
+      <label for="pickDish" id="dishShoot" role="button" tabindex="0">Photograph it</label>
+      <button id="dishRemove" type="button">Remove</button>
+      <button id="dishClose" type="button">Cancel</button>
+    </div>
   </div>
 </div>
 
@@ -479,6 +529,8 @@ function normalize(raw) {
     basis: String(raw.basis || 'what is shown').slice(0, 60),
     base, low, high, questions, fraction, count: 1,
     usual: Math.max(0, Math.round(num(raw.usual))),
+    dish: Math.max(0, Math.round(num(raw.dish))),
+    scale: raw.scale === 'dish' || raw.scale === 'hand' ? raw.scale : 'none',
     place: raw.place == null ? '' : String(raw.place).slice(0, 60)
   };
 }
@@ -581,6 +633,34 @@ function metersBetween(a, b) {
   return 2 * 6371000 * Math.asin(Math.sqrt(h));
 }
 
+const DISH_TYPES = [['bowl', 'Bowl'], ['plate', 'Plate'], ['cup', 'Cup or mug'], ['glass', 'Glass']];
+const CM_PER_IN = 2.54, ML_PER_FLOZ = 29.5735;
+
+/* Prompt lines describing the user's own rulers: measured hand and known dishes (cm and ml). */
+function scaleLines(hand, dishes) {
+  const f = x => String(Math.round(x * 10) / 10);
+  const clean = s => String(s == null ? '' : s).replace(/[\r\n"\\]/g, ' ').slice(0, 60);
+  const out = [];
+  const hd = hand && typeof hand === 'object' ? hand : {};
+  const parts = [];
+  if (num(hd.index) > 0) parts.push('index finger ' + f(hd.index) + ' cm long');
+  if (num(hd.width) > 0) parts.push('index finger ' + f(hd.width) + ' cm wide at the middle knuckle');
+  if (num(hd.thumb) > 0) parts.push('thumb ' + f(hd.thumb) + ' cm long');
+  if (num(hd.span) > 0) parts.push('thumb tip to index tip ' + f(hd.span) + ' cm with the hand in an L shape');
+  const list = (Array.isArray(dishes) ? dishes : []).filter(d => d && d.name && num(d.diam) > 0).slice(0, 8);
+  if (!parts.length && !list.length) return out;
+  out.push('', 'Rulers this user has measured:');
+  if (parts.length) out.push('- Their hand: ' + parts.join(', ') + '. If their hand or a finger is in the photo at about the same distance from the camera as the food, measure the food against it.');
+  if (list.length) {
+    out.push('- Their dishes:');
+    list.forEach((d, i) => out.push('  ' + (i + 1) + '. ' + clean(d.name) + ': ' + (d.type || 'dish') + (d.look ? ', ' + clean(d.look) : '')
+      + ', ' + f(d.diam) + ' cm across the top' + (num(d.cap) > 0 ? ', holds ' + Math.round(d.cap) + ' ml to the brim' : '')));
+    out.push('  If the food or drink is in or on one of these dishes, set "dish" to its number and size the portion from the dish: for a bowl, cup or glass judge how full it is and convert with its capacity (a bowl half full by height holds well under half its volume); for a plate use its width as the ruler. Do not match a dish on a loose resemblance.');
+  }
+  out.push('Set "scale" to "dish", "hand" or "none" to say which ruler you used, and "dish" to null when no listed dish is in the photo. A measured ruler should narrow low_kcal and high_kcal.');
+  return out;
+}
+
 /* Nearest named places from an OpenStreetMap Overpass reply, closest first. */
 function nearest(elements, lat, lon, max) {
   const rad = x => x * Math.PI / 180;
@@ -658,14 +738,15 @@ function buildPrompt(hint, now, hasPhoto, known) {
     '',
     'If this is not food or drink, or cannot be made out, reply {"error":"short reason"}.',
     memory.join('\n'),
+    hasPhoto ? scaleLines(known && known.hand, known && known.dishes).join('\n') : '',
     '',
     'Reply with only one JSON object in this shape:',
-    '{"name":"Grilled chicken salad","source":"estimate","basis":"the bowl shown","kcal":410,"protein_g":38,"carbs_g":14,"fiber_g":5,"fiber_soluble_g":1.5,"fiber_insoluble_g":3.5,"fat_g":22,"alcohol_g":0,"saturated_fat_g":4,"added_sugar_g":2,"low_kcal":340,"high_kcal":520,"default_fraction":1,"usual":null,"place":null,"questions":[{"prompt":"Dressing?","default":1,"options":[{"label":"None","mult":1,"add":{"kcal":-120,"protein_g":0,"carbs_g":-2,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":-13,"alcohol_g":0}},{"label":"Vinaigrette","mult":1,"add":{"kcal":0,"protein_g":0,"carbs_g":0,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":0,"alcohol_g":0}},{"label":"Ranch","mult":1,"add":{"kcal":60,"protein_g":0,"carbs_g":1,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":7,"alcohol_g":0}}]}]}'
+    '{"name":"Grilled chicken salad","source":"estimate","basis":"the bowl shown","kcal":410,"protein_g":38,"carbs_g":14,"fiber_g":5,"fiber_soluble_g":1.5,"fiber_insoluble_g":3.5,"fat_g":22,"alcohol_g":0,"saturated_fat_g":4,"added_sugar_g":2,"low_kcal":340,"high_kcal":520,"default_fraction":1,"usual":null,"place":null,"dish":null,"scale":"none","questions":[{"prompt":"Dressing?","default":1,"options":[{"label":"None","mult":1,"add":{"kcal":-120,"protein_g":0,"carbs_g":-2,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":-13,"alcohol_g":0}},{"label":"Vinaigrette","mult":1,"add":{"kcal":0,"protein_g":0,"carbs_g":0,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":0,"alcohol_g":0}},{"label":"Ranch","mult":1,"add":{"kcal":60,"protein_g":0,"carbs_g":1,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":7,"alcohol_g":0}}]}]}'
   ].filter(l => l !== '').join('\n');
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = { normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, calcTargets, macroBreakdown, MACROS, nearest, parseLoose, metersBetween };
+  module.exports = { normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, calcTargets, macroBreakdown, MACROS, nearest, parseLoose, metersBetween, scaleLines };
   return;
 }
 
@@ -723,8 +804,8 @@ function toJpeg(file) {
 }
 const ai = {
   fn: true, maxImages: 3, ready: Promise.resolve(),
-  async read(files, hint, signal, known) {
-    const now = new Date().toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  /* Send a prompt and photos to the server function; get Claude's reply as JSON. */
+  async call(prompt, files, signal, search) {
     const images = await Promise.all(files.slice(0, this.maxImages).map(toJpeg));
     const session = ok(await sb.auth.getSession()).session;
     if (!session) throw { code: 'session_expired' };
@@ -733,7 +814,7 @@ const ai = {
       r = await fetch(READ_URL, {
         method: 'POST', signal,
         headers: { 'Content-Type': 'application/json', apikey: SUPABASE_KEY, Authorization: 'Bearer ' + session.access_token },
-        body: JSON.stringify({ prompt: buildPrompt(hint, now, files.length > 0, known), images, search: known && known.near ? known.near.length : 0 })
+        body: JSON.stringify({ prompt, images, search: search || 0 })
       });
     } catch (e) { throw { code: e && e.name === 'AbortError' ? 'cancelled' : 'upstream_error' }; }
     const body = await r.json().catch(() => ({}));
@@ -741,6 +822,10 @@ const ai = {
     const out = parseLoose(body.text);
     if (out && typeof out === 'object') out._searched = !!body.searched;
     return out;
+  },
+  read(files, hint, signal, known) {
+    const now = new Date().toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+    return this.call(buildPrompt(hint, now, files.length > 0, known), files, signal, known && known.near ? known.near.length : 0);
   }
 };
 
@@ -771,13 +856,15 @@ const today = () => dayKey(new Date());
 const whole = x => String(Math.round(x));
 const state = { day: today(), entries: [], draft: null, alt: null, files: [], urls: [], hint: '', openMeal: null, loadSeq: 0, editing: null,
   history: [], answers: [], known: Promise.resolve(), profile: null, form: null,
+  units: 'us', hand: {}, dishes: [], dishEdit: null,
   locOn: false, near: [], nearAt: 0, nearPos: null, nearP: Promise.resolve([]), email: '' };
 const nowMeal = () => mealForHour(new Date().getHours() + new Date().getMinutes() / 60);
 let ctl = null;
 
-const savePrefs = () => store.setPrefs({ type: 'prefs', answers: state.answers, profile: state.profile });
+const savePrefs = () => store.setPrefs({ type: 'prefs', answers: state.answers, profile: state.profile,
+  units: state.units, hand: state.hand, dishes: state.dishes });
 function show(id) {
-  ['signin', 'home', 'busy', 'result', 'meal', 'targets'].forEach(v => $(v).classList.toggle('on', v === id));
+  ['signin', 'home', 'busy', 'result', 'meal', 'targets', 'measure'].forEach(v => $(v).classList.toggle('on', v === id));
 }
 function note(id, text, bad) { const n = $(id); n.textContent = text || ''; n.classList.toggle('bad', !!bad); }
 
@@ -873,13 +960,16 @@ async function startReading(files, hint) {
     const near = state.editing ? [] : await withTimeout(state.nearP, 7000).catch(() => []);
     $('busyNote').textContent = near.length ? 'Checking ' + near.length + (near.length === 1 ? ' restaurant' : ' restaurants') + ' nearby. This can take a minute or two.'
       : 'Usually 10 to 60 seconds.';
-    const raw = await ai.read(files, hint, ctl.signal, { usuals: list, answers: state.answers, near });
+    const dishes = state.dishes.filter(x => x && x.name && num(x.diam) > 0).slice(0, 8);
+    const raw = await ai.read(files, hint, ctl.signal, { usuals: list, answers: state.answers, near, hand: state.hand, dishes });
     const d = normalize(raw);
     const hit = near.find(n => n.name.toLowerCase() === d.place.trim().toLowerCase());
     d.place = hit ? hit.name : '';
     if (raw && raw._searched && d.source === 'brand' && d.place) d.source = 'menu';
     if (d.error) return fail(d.error + (files.length ? ' Try another photo.' : ' Try describing it another way.'));
     if (!files.length && d.source === 'estimate') d.source = 'text';
+    d.dishName = d.dish >= 1 && d.dish <= dishes.length ? dishes[d.dish - 1].name : '';
+    if (d.scale === 'dish' && !d.dishName) d.scale = 'none';
     d.meal = state.editing && state.draft ? state.draft.meal : nowMeal();
     state.alt = null; state.draft = d;
     if (!state.editing && d.usual >= 1 && d.usual <= list.length) {
@@ -888,7 +978,9 @@ async function startReading(files, hint) {
       state.draft = state.alt.usual;
     }
     renderResult();
-    note('resNote', '');
+    const hasHand = ['index', 'width', 'thumb', 'span'].some(k => num(state.hand[k]) > 0);
+    note('resNote', files.length && d.source === 'estimate' && d.scale === 'none' && hasHand && state.draft === d
+      ? 'For a tighter estimate, retake with your finger beside the food.' : '');
     show('result');
   } catch (err) {
     if (err && err.code === 'cancelled') { state.editing = null; show('home'); return; }
@@ -919,8 +1011,9 @@ function renderResult() {
   $('rF').textContent = whole(v.f); $('rA').textContent = whole(v.alc);
   $('rFib').textContent = whole(v.fib); $('rFs').textContent = whole(v.fs); $('rFi').textContent = whole(v.fi);
   $('rSf').textContent = whole(v.sf); $('rAs').textContent = whole(v.as);
-  $('rRange').textContent = Math.round(v.high) - Math.round(v.low) >= 20
-    ? 'Likely between ' + whole(v.low) + ' and ' + whole(v.high) : '';
+  const sized = d.scale === 'dish' ? 'sized with your ' + String(d.dishName).slice(0, 18) : (d.scale === 'hand' ? 'sized with your hand' : '');
+  $('rRange').textContent = [Math.round(v.high) - Math.round(v.low) >= 20 ? 'Likely between ' + whole(v.low) + ' and ' + whole(v.high) : '', sized]
+    .filter(Boolean).join(' \u00B7 ');
   const alt = state.alt, ub = $('usualChips'); ub.textContent = '';
   $('rUsual').hidden = !alt;
   if (alt) {
@@ -950,7 +1043,7 @@ async function confirmDraft() {
   const r1 = x => Math.round(x * 10) / 10;
   const entry = {
     id: 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
-    type: 'entry', day: state.day, meal: d.meal, at: Date.now(), place: d.place || '',
+    type: 'entry', day: state.day, meal: d.meal, at: Date.now(), place: d.place || '', scale: d.scale || 'none', dish: d.dishName || '',
     name: d.name, source: d.source, basis: d.basis, fraction: d.fraction, count: d.count,
     kcal: r1(v.kcal), p: r1(v.p), c: r1(v.c), fib: r1(v.fib), fs: r1(v.fs), fi: r1(v.fi), f: r1(v.f), alc: r1(v.alc), sf: r1(v.sf), as: r1(v.as), low: r1(v.low), high: r1(v.high)
   };
@@ -1187,12 +1280,22 @@ function start(session) {
     state.history = hist;
     state.answers = Array.isArray(prefs.answers) ? prefs.answers : [];
     state.profile = prefs.profile && typeof prefs.profile === 'object' ? prefs.profile : null;
+    state.units = prefs.units === 'metric' ? 'metric' : 'us';
+    state.hand = prefs.hand && typeof prefs.hand === 'object' ? prefs.hand : {};
+    state.dishes = Array.isArray(prefs.dishes) ? prefs.dishes : [];
+    renderMeasureLine();
     renderHome();
   }).catch(() => {});
   loadDay();
 }
 
-const closeSheets = () => { ['fix', 'add', 'macro'].forEach(id => $(id).classList.remove('on')); };
+const labelKey = (el, input) => el.addEventListener('keydown', e => {
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $(input).click(); }
+});
+labelKey($('shoot'), 'pick'); labelKey($('fixRetake'), 'pick');
+labelKey($('fixMore'), 'pickMore'); labelKey($('addLib'), 'pickLib');
+
+const closeSheets = () => { ['fix', 'add', 'macro', 'dish'].forEach(id => $(id).classList.remove('on')); };
 const picked = (id, max, then) => $(id).addEventListener('change', e => {
   const files = Array.from(e.target.files || []).slice(0, max);
   e.target.value = '';
@@ -1256,6 +1359,111 @@ $('fixGo').addEventListener('click', () => {
   startReading(state.files, hint);
 });
 $('hint').addEventListener('keydown', e => { if (e.key === 'Enter') $('fixGo').click(); });
+
+/* ----- measuring tools: hand sizes and known dishes ----- */
+const US = () => state.units === 'us';
+const lenOut = cm => (num(cm) > 0 ? String(Math.round((US() ? cm / CM_PER_IN : cm) * 100) / 100) : '');
+const lenIn = txt => { const v = parseFloat(String(txt).replace(',', '.')); return Number.isFinite(v) && v > 0 ? (US() ? v * CM_PER_IN : v) : 0; };
+const capOut = ml => (num(ml) > 0 ? String(Math.round((US() ? ml / ML_PER_FLOZ : ml) * 10) / 10) : '');
+const capIn = txt => { const v = parseFloat(String(txt).replace(',', '.')); return Number.isFinite(v) && v > 0 ? (US() ? v * ML_PER_FLOZ : v) : 0; };
+const HAND = [['hIndex', 'index'], ['hWidth', 'width'], ['hThumb', 'thumb'], ['hSpan', 'span']];
+function renderMeasureLine() {
+  const n = state.dishes.length, hand = HAND.some(([, k]) => num(state.hand[k]) > 0);
+  $('measureLine').textContent = (hand || n ? 'Hand ' + (hand ? 'set' : 'not set') + ' \u00B7 ' + n + (n === 1 ? ' dish' : ' dishes')
+    : 'Set up my hand and dishes') + ' \u203A';
+}
+function readHand() { HAND.forEach(([id, k]) => { state.hand[k] = lenIn($(id).value); }); }
+function renderMeasure() {
+  const u = US() ? 'in' : 'cm';
+  const box = $('unitChips'); box.textContent = '';
+  [['us', 'Inches, fl oz'], ['metric', 'cm, ml']].forEach(([val, label]) => box.append(chip(label, state.units === val, () => {
+    readHand(); state.units = val; renderMeasure();
+  })));
+  HAND.forEach(([id, k]) => { $(id).value = lenOut(state.hand[k]); $(id).placeholder = u; });
+  const ul = $('dishList'); ul.textContent = '';
+  if (!state.dishes.length) {
+    const li = document.createElement('li'); li.className = 'empty';
+    li.textContent = 'No dishes yet. Add the bowls, cups and plates you use most.'; ul.append(li);
+  }
+  state.dishes.forEach(dsh => {
+    const li = document.createElement('li');
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'i-edit';
+    const n = document.createElement('span'); n.className = 'i-n'; n.textContent = dsh.name;
+    const s = document.createElement('span'); s.className = 'i-s';
+    s.textContent = (DISH_TYPES.find(t => t[0] === dsh.type) || ['', 'Dish'])[1] + ' \u00B7 ' + lenOut(dsh.diam) + ' ' + u
+      + (num(dsh.cap) > 0 ? ' \u00B7 ' + capOut(dsh.cap) + (US() ? ' fl oz' : ' ml') : '');
+    n.append(s); b.append(n);
+    b.addEventListener('click', () => openDish(dsh));
+    li.append(b); ul.append(li);
+  });
+  $('dishAdd').disabled = state.dishes.length >= 8;
+}
+function openDish(dsh) {
+  readHand();
+  state.dishEdit = dsh ? Object.assign({}, dsh) : { id: 'd' + Date.now().toString(36), name: '', type: 'bowl', look: '', diam: 0, cap: 0 };
+  $('dName').value = state.dishEdit.name; $('dLook').value = state.dishEdit.look;
+  $('dDiam').value = lenOut(state.dishEdit.diam); $('dCap').value = capOut(state.dishEdit.cap);
+  $('dishRemove').hidden = !dsh;
+  $('dishStatus').textContent = '';
+  renderDish(); $('dish').classList.add('on');
+}
+function renderDish() {
+  const e = state.dishEdit, box = $('dishType'); box.textContent = '';
+  DISH_TYPES.forEach(([val, label]) => box.append(chip(label, e.type === val, () => { e.type = val; renderDish(); })));
+  $('dDiamL').textContent = 'Width across the top, ' + (US() ? 'in' : 'cm');
+  $('dCapL').textContent = e.type === 'plate' ? 'Holds (leave blank)' : 'Holds to the brim, ' + (US() ? 'fl oz' : 'ml');
+}
+async function persistMeasure(okText, noteId) {
+  try { await state.known; await savePrefs(); renderMeasureLine(); note(noteId, okText); return true; }
+  catch (e) { note(noteId, 'That did not save. Check your connection and try again.', true); return false; }
+}
+$('measureLine').addEventListener('click', () => { note('mNote', ''); renderMeasure(); show('measure'); });
+$('mBack').addEventListener('click', () => { renderMeasureLine(); show('home'); });
+$('mSave').addEventListener('click', async () => {
+  readHand();
+  const btn = $('mSave'); btn.disabled = true;
+  if (await persistMeasure('', 'mNote')) { note('homeNote', 'Measuring tools saved.'); show('home'); }
+  btn.disabled = false;
+});
+$('dishAdd').addEventListener('click', () => openDish(null));
+$('dishClose').addEventListener('click', () => $('dish').classList.remove('on'));
+$('dishSave').addEventListener('click', async () => {
+  const e = state.dishEdit;
+  e.name = $('dName').value.trim().slice(0, 30); e.look = $('dLook').value.trim().slice(0, 60);
+  e.diam = lenIn($('dDiam').value); e.cap = e.type === 'plate' ? 0 : capIn($('dCap').value);
+  if (!e.name) { $('dishStatus').textContent = 'Give the dish a name.'; $('dName').focus(); return; }
+  if (!(e.diam > 0)) { $('dishStatus').textContent = 'Enter the width across the top.'; $('dDiam').focus(); return; }
+  const i = state.dishes.findIndex(x => x.id === e.id);
+  if (i >= 0) state.dishes[i] = e; else state.dishes.push(e);
+  $('dish').classList.remove('on'); renderMeasure();
+  await persistMeasure('Saved ' + e.name + '.', 'mNote');
+});
+$('dishRemove').addEventListener('click', async () => {
+  const b = $('dishRemove');
+  if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = 'Confirm remove'; return; }
+  b.classList.remove('sure'); b.textContent = 'Remove';
+  state.dishes = state.dishes.filter(x => x.id !== state.dishEdit.id);
+  $('dish').classList.remove('on'); renderMeasure();
+  await persistMeasure('Dish removed.', 'mNote');
+});
+/* a photo of the empty dish fills in its kind and description */
+$('pickDish').addEventListener('change', async ev => {
+  const file = (ev.target.files || [])[0]; ev.target.value = '';
+  if (!file || !state.dishEdit) return;
+  $('dishStatus').textContent = 'Looking at the dish\u2026';
+  try {
+    const out = await ai.call('This photo shows one dish (a bowl, plate, cup, mug or glass) that a person wants to recognise in later photos of their meals. '
+      + 'Reply with only one JSON object: {"type":"bowl" or "plate" or "cup" or "glass","look":"at most 8 words on its colour, pattern, material and shape","name":"a 2 or 3 word name for it"}. '
+      + 'If no dish is visible reply {"error":"short reason"}.', [file], undefined, 0);
+    if (!out || out.error) { $('dishStatus').textContent = 'No dish found in that photo. Fill it in by hand.'; return; }
+    if (DISH_TYPES.some(t => t[0] === out.type)) state.dishEdit.type = out.type;
+    if (out.look) $('dLook').value = String(out.look).slice(0, 60);
+    if (out.name && !$('dName').value.trim()) $('dName').value = String(out.name).slice(0, 30);
+    renderDish();
+    $('dishStatus').textContent = 'Filled in from the photo. Now measure and enter its sizes.';
+  } catch (e) { $('dishStatus').textContent = copyFor(e); }
+});
+labelKey($('dishShoot'), 'pickDish');
 
 /* ----- location hooks ----- */
 $('locLine').addEventListener('click', async () => {
