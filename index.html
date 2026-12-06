@@ -1,0 +1,1335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Plate Tally">
+<meta name="theme-color" content="#15171a">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>Plate Tally</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=Public+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: the whole app is one nutrition-facts label. Heavy rules, condensed numerals,
+   one screen per step, nothing scrolls. Accent is used only for the primary action. */
+:root{
+  --paper:#e9ece7; --card:#fbfcfa; --ink:#15171a; --muted:#5b616a; --line:#c9cdc6;
+  --accent:#c4311a; --on-accent:#ffffff; --warn:#8a4b00;
+  --display:'Archivo','Arial Narrow',Arial,sans-serif;
+  --body:'Public Sans',system-ui,-apple-system,'Segoe UI',sans-serif;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --paper:#0f1113; --card:#181b1e; --ink:#eef0ea; --muted:#9aa0a8; --line:#353a40;
+    --accent:#ff6b4f; --on-accent:#1b0b07; --warn:#ffb866; color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --paper:#0f1113; --card:#181b1e; --ink:#eef0ea; --muted:#9aa0a8; --line:#353a40;
+  --accent:#ff6b4f; --on-accent:#1b0b07; --warn:#ffb866; color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--paper);color:var(--ink);font-family:var(--body);font-size:15px;line-height:1.35;
+  -webkit-text-size-adjust:100%;overflow:hidden}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;-webkit-tap-highlight-color:transparent}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.vh{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none}
+
+#app{height:100%;max-width:460px;margin:0 auto;padding:max(12px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+.view{display:none;height:100%;flex-direction:column;gap:10px}
+.view.on{display:flex}
+
+.sheet{background:var(--card);border:2px solid var(--ink);padding:10px 12px;display:flex;flex-direction:column;
+  flex:1 1 auto;min-height:0}
+.rule{background:var(--ink);flex:none}
+.rule.thick{height:9px;margin:6px 0}
+.rule.mid{height:4px;margin:4px 0}
+
+.head{display:flex;align-items:flex-end;justify-content:space-between;gap:8px}
+.title{font-family:var(--display);font-stretch:80%;font-weight:900;font-size:34px;line-height:1;letter-spacing:-.01em;margin:0}
+.sub{color:var(--muted);font-size:13px;margin-top:2px}
+.nav{display:flex;gap:6px}
+.nav button,.ghost{background:transparent;border:2px solid var(--ink);min-width:40px;height:40px;
+  font-family:var(--display);font-weight:800;font-size:18px;padding:0 10px}
+.nav button:disabled{opacity:.3;cursor:default}
+
+.cal{display:flex;align-items:flex-end;justify-content:space-between;gap:12px}
+.cal-k{font-family:var(--display);font-stretch:85%;font-weight:800;font-size:22px;padding-bottom:6px}
+.cal-v{font-family:var(--display);font-stretch:75%;font-weight:900;font-size:64px;line-height:.95;
+  font-variant-numeric:tabular-nums}
+.range{color:var(--muted);font-size:12.5px;text-align:right;min-height:16px}
+
+.macros{display:grid;grid-template-columns:repeat(5,1fr);margin:0}
+.macros div{padding:6px 0 4px;border-left:1px solid var(--line);padding-left:6px;min-width:0}
+.macros div:first-child{border-left:0;padding-left:0}
+.macros dt{font-size:12px;color:var(--muted);font-weight:600}
+.macros dd{margin:0;font-family:var(--display);font-stretch:75%;font-weight:800;font-size:22px;white-space:nowrap;
+  font-variant-numeric:tabular-nums}
+.macros dd small{font-size:13px;font-weight:600;margin-left:2px}
+.macros dd.split{display:flex;flex-direction:column;font-size:15px;line-height:1.12;padding-top:1px}
+.macros dd.split b{font-weight:800}
+.macros dd.split small{font-size:10.5px;margin-left:1px}
+
+.meals{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
+.meals li{flex:1 1 0;min-height:36px;max-height:54px;border-bottom:1px solid var(--line)}
+.meals li:last-child{border-bottom:0}
+.meals button{width:100%;height:100%;background:transparent;border:0;display:flex;align-items:center;gap:8px;
+  padding:0;text-align:left}
+.meals .m-n{font-weight:600;flex:none}
+.meals .m-c{color:var(--muted);font-size:13px;flex:1}
+.meals .m-k{font-family:var(--display);font-stretch:80%;font-weight:800;font-size:20px;font-variant-numeric:tabular-nums}
+.meals .m-a{color:var(--muted);font-family:var(--display);font-weight:800}
+
+.note{font-size:13px;color:var(--muted);min-height:18px;margin:0;text-align:center}
+.note.bad{color:var(--warn);font-weight:600}
+
+.dock{display:flex;gap:10px;flex:none}
+.primary{flex:1;display:flex;align-items:center;justify-content:center;height:54px;background:var(--accent);
+  color:var(--on-accent);border:0;font-family:var(--display);font-stretch:85%;font-weight:800;font-size:19px;
+  letter-spacing:.01em;cursor:pointer}
+.primary[aria-disabled="true"],.primary:disabled{opacity:.45;cursor:default}
+.secondary{flex:none;height:54px;padding:0 16px;background:transparent;border:2px solid var(--ink);
+  font-family:var(--display);font-stretch:85%;font-weight:800;font-size:16px}
+
+.goal{align-self:flex-end;background:transparent;border:0;padding:1px 0 3px;font-size:13px;font-weight:600;
+  color:var(--muted);text-decoration:underline;text-underline-offset:3px}
+.goal.over{color:var(--warn)}
+.tg{display:block;font-family:var(--body);font-stretch:normal;font-size:11px;font-weight:500;color:var(--muted);min-height:14px}
+.limits{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:12.5px;color:var(--muted);padding-top:3px}
+.limits b{color:var(--ink);font-family:var(--display);font-stretch:80%;font-weight:800;font-size:15px}
+.limits i{font-style:normal}
+.limits .over,.limits .over b{color:var(--warn);font-weight:700}
+.form{display:grid;grid-template-columns:repeat(6,1fr);gap:7px 8px}
+.fld{min-width:0}
+.fld label,.fld .q-t{display:block;font-size:12.5px;font-weight:600;color:var(--muted);margin-bottom:3px}
+.fld input,.fld select{width:100%;height:40px;padding:0 8px;border:1.5px solid var(--ink);border-radius:0;
+  background:var(--card);color:var(--ink);font-size:16px}
+.s2{grid-column:span 2}.s3{grid-column:span 3}.s4{grid-column:span 4}.s6{grid-column:span 6}
+.cal.small .cal-v{font-size:44px}
+
+/* result */
+.r-head{display:flex;gap:10px;align-items:center}
+.r-head img{width:52px;height:52px;object-fit:cover;border:2px solid var(--ink);flex:none;background:var(--line)}
+.r-name{font-family:var(--display);font-stretch:85%;font-weight:800;font-size:20px;line-height:1.1;margin:0;
+  text-wrap:balance;overflow-wrap:anywhere}
+.pill{display:inline-block;margin-top:4px;font-size:12px;font-weight:600;padding:1px 7px;border:1.5px solid var(--ink)}
+.pill.est{border-style:dashed}
+.q{margin-top:8px}
+.q-t{font-size:12.5px;font-weight:600;color:var(--muted);margin-bottom:4px;overflow-wrap:anywhere}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{min-height:36px;padding:0 11px;background:transparent;border:1.5px solid var(--ink);font-weight:600;font-size:14px}
+.chip[aria-pressed="true"]{background:var(--ink);color:var(--card)}
+.amount{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.step{display:flex;align-items:center;border:1.5px solid var(--ink);height:36px;margin-left:auto}
+.step button{width:34px;height:100%;background:transparent;border:0;font-weight:800;font-size:18px}
+.step output{min-width:34px;text-align:center;font-family:var(--display);font-weight:800;font-variant-numeric:tabular-nums}
+.grow{flex:1 1 auto;min-height:0;overflow:auto}
+
+/* busy */
+.busy{align-items:center;justify-content:center;text-align:center;gap:14px}
+.thumbs{display:flex;gap:8px;justify-content:center}
+.thumbs img{width:84px;height:84px;object-fit:cover;border:2px solid var(--ink)}
+.bar{width:180px;height:9px;background:var(--line);overflow:hidden}
+.bar i{display:block;width:40%;height:100%;background:var(--ink);animation:slide 1.3s ease-in-out infinite alternate}
+@keyframes slide{from{transform:translateX(-20%)}to{transform:translateX(170%)}}
+@media (prefers-reduced-motion:reduce){.bar i{animation:none;width:100%}}
+
+/* meal list */
+.items{list-style:none;margin:0;padding:0}
+.items li{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
+.items .i-n{flex:1;min-width:0;font-weight:600;overflow-wrap:anywhere}
+.items .i-s{display:block;font-weight:400;font-size:12.5px;color:var(--muted)}
+.items .i-k{font-family:var(--display);font-stretch:80%;font-weight:800;font-size:19px;font-variant-numeric:tabular-nums}
+.items button{height:34px;padding:0 9px;background:transparent;border:1.5px solid var(--ink);font-size:13px;font-weight:600}
+.items .i-edit{flex:1;min-width:0;height:auto;border:0;padding:0;display:flex;align-items:center;gap:8px;text-align:left}
+.items button.sure{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.empty{color:var(--muted);padding:14px 0}
+
+/* fix panel */
+.fix{display:none;position:fixed;inset:0;background:color-mix(in srgb,var(--paper) 82%,transparent);
+  align-items:flex-end;justify-content:center;padding:16px}
+.fix.on{display:flex}
+.fix-box{width:100%;max-width:428px;background:var(--card);border:2px solid var(--ink);padding:12px;
+  display:flex;flex-direction:column;gap:10px}
+.fix-box h3{font-family:var(--display);font-stretch:85%;font-weight:800;font-size:20px;margin:0}
+.fix-box input{height:44px;padding:0 10px;border:1.5px solid var(--ink);background:transparent;width:100%;font-size:16px}
+.fix-box .row{display:flex;gap:8px;flex-wrap:wrap}
+.fix-box .row > *{flex:1 1 120px;height:46px;display:flex;align-items:center;justify-content:center;
+  border:1.5px solid var(--ink);background:transparent;font-weight:600;font-size:14px;cursor:pointer}
+.fix-box .row .go{background:var(--ink);color:var(--card)}
+[hidden]{display:none !important}
+.mbox{max-height:88%;gap:6px}
+.mbox .grow{margin-top:2px}
+.m-sec{display:flex;justify-content:space-between;align-items:baseline;border-bottom:4px solid var(--ink);
+  padding:8px 0 2px;font-family:var(--display);font-stretch:85%;font-weight:800;font-size:16px}
+.m-row{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid var(--line);font-size:14px}
+.m-row span:first-child{min-width:0;overflow-wrap:anywhere}
+.m-row span:last-child,.m-sec span:last-child{flex:none;font-variant-numeric:tabular-nums;font-weight:600}
+.m-none{color:var(--muted);font-size:13px;padding:5px 0}
+#home .macros > div,#home .limits > span{cursor:pointer}
+
+@media (max-width:380px){
+  .chip{padding:0 8px;font-size:13.5px}.chips{gap:5px}.step button{width:30px}.step output{min-width:30px}
+}
+@media (max-height:600px){
+  .view{gap:7px}
+  .title{font-size:28px}.cal-v{font-size:50px}.cal-k{font-size:19px}
+  .rule.thick{height:7px;margin:4px 0}.primary,.secondary{height:48px}
+  .macros dd{font-size:21px}.q{margin-top:6px}.chip,.step{min-height:32px;height:32px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- HOME: today's totals -->
+  <!-- SIGN IN -->
+  <section id="signin" class="view" aria-label="Sign in">
+    <div class="sheet">
+      <h1 class="title">Plate Tally</h1>
+      <div class="sub">Calories and macros from a photo.</div>
+      <div class="rule thick"></div>
+      <div class="fld"><label for="siEmail">Email</label>
+        <input id="siEmail" type="email" inputmode="email" autocomplete="email" autocapitalize="off"></div>
+      <button class="primary" id="siSend" type="button" style="flex:none;margin-top:10px">Email me a sign-in link</button>
+      <div id="siCodeWrap" hidden>
+        <div class="rule mid" style="margin-top:14px"></div>
+        <div class="fld"><label for="siCode">Code from the email, if it shows one</label>
+          <input id="siCode" type="text" inputmode="numeric" maxlength="8" autocomplete="one-time-code"></div>
+        <button class="secondary" id="siVerify" type="button" style="width:100%;margin-top:10px">Sign in with code</button>
+      </div>
+    </div>
+    <p class="note" id="siNote" role="status"></p>
+  </section>
+
+  <section id="home" class="view" aria-label="Daily totals">
+    <div class="sheet">
+      <div class="head">
+        <div>
+          <h1 class="title" id="dayName">Today</h1>
+          <div class="sub" id="dayDate"></div>
+        </div>
+        <div class="nav">
+          <button id="prevDay" type="button" aria-label="Previous day">&#8249;</button>
+          <button id="nextDay" type="button" aria-label="Next day">&#8250;</button>
+        </div>
+      </div>
+      <div class="rule thick"></div>
+      <div class="cal"><span class="cal-k">Calories</span><span class="cal-v" id="totKcal">0</span></div>
+      <button class="goal" id="goalLine" type="button">Set calorie and macro targets &#8250;</button>
+      <div class="rule mid"></div>
+      <dl class="macros">
+        <div><dt>Protein</dt><dd><span id="totP">0</span><small>g</small><span class="tg" id="tgP"></span></dd></div>
+        <div><dt>Carbs</dt><dd><span id="totC">0</span><small>g</small><span class="tg" id="tgC"></span></dd></div>
+        <div><dt>Fiber <span id="totFib">0</span>g</dt><dd class="split"><span><b id="totFs">0</b><small>g sol</small></span><span><b id="totFi">0</b><small>g insol</small></span></dd></div>
+        <div><dt>Fat</dt><dd><span id="totF">0</span><small>g</small><span class="tg" id="tgF"></span></dd></div>
+        <div><dt>Alcohol</dt><dd><span id="totA">0</span><small>g</small></dd></div>
+      </dl>
+      <div class="limits">
+        <span id="limSf">Sat fat <b id="totSf">0</b>g<i id="tgSf"></i></span>
+        <span id="limAs">Added sugar <b id="totAs">0</b>g<i id="tgAs"></i></span>
+      </div>
+      <div class="rule thick"></div>
+      <ul class="meals" id="meals"></ul>
+    </div>
+    <p class="note" id="homeNote" role="status"></p>
+    <button class="goal" id="placeLine" type="button" style="align-self:center">Eating at: not set &#8250;</button>
+    <div class="dock">
+      <button class="secondary" id="addOpen" type="button">Add by name</button>
+      <label class="primary" id="shoot" for="pick" role="button" tabindex="0">Photograph food</label>
+      <input class="vh" id="pick" type="file" accept="image/*" capture="environment">
+      <input class="vh" id="pickMore" type="file" accept="image/*" capture="environment">
+      <input class="vh" id="pickLib" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple>
+    </div>
+  </section>
+
+  <!-- BUSY: reading the photo -->
+  <section id="busy" class="view busy" aria-label="Reading photo">
+    <div class="thumbs" id="thumbs"></div>
+    <h2 class="title" id="busyTitle" style="font-size:28px">Reading your photo</h2>
+    <div class="bar" aria-hidden="true"><i></i></div>
+    <p class="note">Usually 10 to 60 seconds.</p>
+    <button class="secondary" id="stop" type="button">Stop</button>
+  </section>
+
+  <!-- RESULT: check and confirm -->
+  <section id="result" class="view" aria-label="Check and confirm">
+    <div class="sheet">
+      <div class="r-head">
+        <img id="rThumb" alt="">
+        <div>
+          <h2 class="r-name" id="rName"></h2>
+          <span class="pill" id="rSource"></span>
+        </div>
+      </div>
+      <div class="rule thick"></div>
+      <div class="cal"><span class="cal-k">Calories</span><span class="cal-v" id="rKcal">0</span></div>
+      <div class="range" id="rRange"></div>
+      <div class="rule mid"></div>
+      <dl class="macros">
+        <div><dt>Protein</dt><dd><span id="rP">0</span><small>g</small></dd></div>
+        <div><dt>Carbs</dt><dd><span id="rC">0</span><small>g</small></dd></div>
+        <div><dt>Fiber <span id="rFib">0</span>g</dt><dd class="split"><span><b id="rFs">0</b><small>g sol</small></span><span><b id="rFi">0</b><small>g insol</small></span></dd></div>
+        <div><dt>Fat</dt><dd><span id="rF">0</span><small>g</small></dd></div>
+        <div><dt>Alcohol</dt><dd><span id="rA">0</span><small>g</small></dd></div>
+      </dl>
+      <div class="limits"><span>Sat fat <b id="rSf">0</b>g</span><span>Added sugar <b id="rAs">0</b>g</span></div>
+      <div class="rule mid"></div>
+      <div class="grow">
+        <div class="q" id="rUsual" hidden>
+          <div class="q-t" id="usualTitle">Looks like one you have logged before</div>
+          <div class="chips" id="usualChips" role="group" aria-labelledby="usualTitle"></div>
+        </div>
+        <div class="q">
+          <div class="q-t" id="amtTitle">How much did you eat?</div>
+          <div class="amount">
+            <div class="chips" id="fracChips" role="group" aria-labelledby="amtTitle"></div>
+            <div class="step" role="group" aria-label="How many">
+              <button id="cntDown" type="button" aria-label="One fewer">&minus;</button>
+              <output id="cnt">&times;1</output>
+              <button id="cntUp" type="button" aria-label="One more">+</button>
+            </div>
+          </div>
+        </div>
+        <div id="rQs"></div>
+        <div class="q">
+          <div class="q-t" id="mealTitle">Meal</div>
+          <div class="chips" id="mealChips" role="group" aria-labelledby="mealTitle"></div>
+        </div>
+      </div>
+    </div>
+    <p class="note" id="resNote" role="status"></p>
+    <div class="dock">
+      <button class="secondary" id="fixOpen" type="button">Not right</button>
+      <button class="primary" id="confirm" type="button">Add to today</button>
+    </div>
+  </section>
+
+  <!-- TARGETS: daily calorie and macro targets -->
+  <section id="targets" class="view" aria-label="Daily targets">
+    <div class="sheet">
+      <div class="head">
+        <h2 class="title" style="font-size:28px">Daily targets</h2>
+        <div class="nav"><button id="signOut" type="button" style="height:30px;font-size:13px">Sign out</button></div>
+      </div>
+      <div class="rule thick"></div>
+      <div class="form">
+        <div class="fld s4"><div class="q-t" id="sexT">Sex (for the equation)</div>
+          <div class="chips" id="sexChips" role="group" aria-labelledby="sexT"></div></div>
+        <div class="fld s2"><label for="tAge">Age</label>
+          <input id="tAge" type="text" inputmode="numeric" maxlength="3" autocomplete="off"></div>
+        <div class="fld s2"><label for="tLb">Weight, lb</label>
+          <input id="tLb" type="text" inputmode="decimal" maxlength="6" autocomplete="off"></div>
+        <div class="fld s2"><label for="tFt">Height, ft</label>
+          <select id="tFt"><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option></select></div>
+        <div class="fld s2"><label for="tIn">in</label>
+          <select id="tIn"></select></div>
+        <div class="fld s6"><label for="tAf">Activity</label>
+          <select id="tAf"><option value="">Choose</option></select></div>
+        <div class="fld s2"><label for="tAdj">Goal &plusmn; kcal</label>
+          <input id="tAdj" type="text" maxlength="6" placeholder="-500" autocomplete="off"></div>
+        <div class="fld s4"><div class="q-t" id="fatT">Fat, % of calories</div>
+          <div class="chips" id="fatChips" role="group" aria-labelledby="fatT"></div></div>
+      </div>
+      <div class="rule mid" style="margin-top:8px"></div>
+      <div class="cal small"><span class="cal-k">Target</span><span class="cal-v" id="pKcal">&mdash;</span></div>
+      <div class="range" id="pNote">Fill in every field to see your targets.</div>
+      <dl class="macros" style="grid-template-columns:repeat(3,1fr)">
+        <div><dt>Protein</dt><dd><span id="pP">&mdash;</span><small>g</small><span class="tg" id="pPn"></span></dd></div>
+        <div><dt>Carbs</dt><dd><span id="pC">&mdash;</span><small>g</small><span class="tg" id="pCn"></span></dd></div>
+        <div><dt>Fat</dt><dd><span id="pF">&mdash;</span><small>g</small><span class="tg" id="pFn"></span></dd></div>
+      </dl>
+      <div class="limits"><span>Sat fat under <b id="pSf">&mdash;</b>g</span><span>Added sugar under <b id="pAs">&mdash;</b>g</span></div>
+    </div>
+    <p class="note" id="tNote" role="status"></p>
+    <div class="dock">
+      <button class="secondary" id="tCancel" type="button">Cancel</button>
+      <button class="primary" id="tSave" type="button">Save targets</button>
+    </div>
+  </section>
+
+  <!-- MEAL: items in one meal -->
+  <section id="meal" class="view" aria-label="Meal items">
+    <div class="sheet">
+      <div class="head">
+        <div>
+          <h2 class="title" id="mealName">Lunch</h2>
+          <div class="sub" id="mealSub"></div>
+        </div>
+        <div class="nav"><button id="mealBack" type="button">Back</button></div>
+      </div>
+      <div class="rule thick"></div>
+      <div class="grow"><ul class="items" id="items"></ul></div>
+    </div>
+  </section>
+</div>
+
+<div class="fix" id="fix" role="dialog" aria-modal="true" aria-labelledby="fixTitle">
+  <div class="fix-box">
+    <h3 id="fixTitle">What should change?</h3>
+    <label class="vh" for="hint">What it is</label>
+    <input id="hint" type="text" maxlength="120" placeholder="Say what it is, e.g. turkey burger, no bun" autocomplete="off">
+    <div class="row">
+      <button class="go" id="fixGo" type="button">Read again with this</button>
+      <label for="pick" id="fixRetake" role="button" tabindex="0">Take a new photo</label>
+      <label for="pickMore" id="fixMore" role="button" tabindex="0">Add a second photo</label>
+      <button id="fixDrop" type="button">Discard</button>
+      <button id="fixClose" type="button">Keep as is</button>
+    </div>
+  </div>
+</div>
+
+<div class="fix" id="macro" role="dialog" aria-modal="true" aria-labelledby="macroTitle">
+  <div class="fix-box mbox">
+    <h3 id="macroTitle">Protein</h3>
+    <div class="sub" id="macroSub"></div>
+    <div class="grow" id="macroBody"></div>
+    <div class="row"><button class="go" id="macroClose" type="button">Close</button></div>
+  </div>
+</div>
+
+<div class="fix" id="place" role="dialog" aria-modal="true" aria-labelledby="placeTitle">
+  <div class="fix-box">
+    <h3 id="placeTitle">Where are you eating?</h3>
+    <div class="q-t" id="placeStatus" role="status"></div>
+    <div class="chips" id="placeChips"></div>
+    <label class="vh" for="placeOther">Another place</label>
+    <input id="placeOther" type="text" maxlength="60" placeholder="Another place, e.g. Bob's Burgers" autocomplete="off">
+    <div class="row">
+      <button class="go" id="placeUse" type="button">Use this name</button>
+      <button id="placeNear" type="button">Find places near me</button>
+      <button id="placeNone" type="button">Home or no restaurant</button>
+      <button id="placeClose" type="button">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<div class="fix" id="add" role="dialog" aria-modal="true" aria-labelledby="addTitle">
+  <div class="fix-box">
+    <h3 id="addTitle">Add without a photo</h3>
+    <div id="recentWrap" hidden>
+      <div class="q-t">Your usual foods</div>
+      <div class="chips" id="recents"></div>
+    </div>
+    <label class="vh" for="desc">What it was</label>
+    <input id="desc" type="text" maxlength="120" placeholder="What was it? e.g. 2 slices pepperoni pizza" autocomplete="off">
+    <div class="row">
+      <button class="go" id="addGo" type="button">Estimate it</button>
+      <label for="pickLib" id="addLib" role="button" tabindex="0">Use a saved photo</label>
+      <button id="addClose" type="button">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js"></script>
+<script>
+(() => {
+'use strict';
+
+/* ---------- pure logic (no DOM) ---------- */
+const KEYS = ['kcal', 'p', 'c', 'fib', 'fs', 'fi', 'f', 'alc', 'sf', 'as'];
+const PROTEIN_PER_KG = 1.6;
+const ACTIVITY = [[1.2, 'Sedentary'], [1.375, 'Light'], [1.55, 'Moderate'], [1.725, 'Very active'], [1.9, 'Extra active']];
+const MEALS = [['breakfast', 'Breakfast'], ['lunch', 'Lunch'], ['dinner', 'Dinner'], ['snacks', 'Snacks']];
+const FRACS = [[0.25, '\u00BC'], [1 / 3, '\u2153'], [0.5, '\u00BD'], [2 / 3, '\u2154'], [1, 'All']];
+const SOURCES = { label: 'Read from label', brand: 'Known brand item', estimate: 'Estimated from photo',
+  text: 'Estimated from description', repeat: 'Same as last time', menu: 'Restaurant menu lookup' };
+const MODEL_SOURCES = ['label', 'brand', 'estimate'];
+
+const num = v => { const x = Number(v); return Number.isFinite(x) ? x : 0; };
+const pad = x => String(x).padStart(2, '0');
+const dayKey = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const keyToDate = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d, 12); };
+const shiftDay = (k, n) => { const d = keyToDate(k); d.setDate(d.getDate() + n); return dayKey(d); };
+
+function mealForHour(h) {
+  if (h >= 4 && h < 10.5) return 'breakfast';
+  if (h >= 10.5 && h < 15) return 'lunch';
+  if (h >= 17 && h < 21.5) return 'dinner';
+  return 'snacks';
+}
+
+function macro(o) {
+  o = o && typeof o === 'object' ? o : {};
+  return { kcal: num(o.kcal), p: num(o.protein_g), c: num(o.carbs_g), fib: num(o.fiber_g), fs: num(o.fiber_soluble_g), fi: num(o.fiber_insoluble_g),
+    f: num(o.fat_g), alc: num(o.alcohol_g), sf: num(o.saturated_fat_g), as: num(o.added_sugar_g) };
+}
+
+/* Turn Claude's reply into a draft the screen can trust. */
+function normalize(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw { code: 'invalid_json' };
+  if (raw.error) return { error: String(raw.error).slice(0, 140) };
+  const base = macro(raw);
+  KEYS.forEach(k => { base[k] = Math.max(0, base[k]); });
+  /* soluble + insoluble must add up to total fiber */
+  const parts = base.fs + base.fi;
+  if (parts > 0 && base.fib > 0) { base.fs = base.fs * base.fib / parts; base.fi = base.fib - base.fs; }
+  else if (parts > 0) { base.fib = parts; }
+  const questions = (Array.isArray(raw.questions) ? raw.questions : []).slice(0, 2).map(q => {
+    q = q && typeof q === 'object' ? q : {};
+    const options = (Array.isArray(q.options) ? q.options : []).slice(0, 5).map(o => {
+      o = o && typeof o === 'object' ? o : {};
+      const m = num(o.mult);
+      return { label: String(o.label == null ? '' : o.label).slice(0, 24), mult: m > 0 ? m : 1, add: macro(o.add) };
+    }).filter(o => o.label);
+    let sel = Math.round(num(q.default));
+    if (sel < 0 || sel >= options.length) sel = 0;
+    return { prompt: String(q.prompt == null ? '' : q.prompt).slice(0, 60), options, sel };
+  }).filter(q => q.prompt && q.options.length >= 2);
+  const want = num(raw.default_fraction) || 1;
+  let fraction = 1, best = Infinity;
+  FRACS.forEach(([v]) => { const d = Math.abs(v - want); if (d < best) { best = d; fraction = v; } });
+  const source = MODEL_SOURCES.indexOf(raw.source) >= 0 ? raw.source : 'estimate';
+  let low = Math.max(0, num(raw.low_kcal)), high = Math.max(0, num(raw.high_kcal));
+  if (!low || !high || low > base.kcal || high < base.kcal) { low = base.kcal; high = base.kcal; }
+  return {
+    name: String(raw.name || 'Food').slice(0, 70),
+    source,
+    basis: String(raw.basis || 'what is shown').slice(0, 60),
+    base, low, high, questions, fraction, count: 1,
+    usual: Math.max(0, Math.round(num(raw.usual)))
+  };
+}
+
+/* Numbers for the draft with the current picker choices applied. */
+function compute(d) {
+  let mult = 1;
+  const add = { kcal: 0, p: 0, c: 0, fib: 0, fs: 0, fi: 0, f: 0, alc: 0, sf: 0, as: 0 };
+  d.questions.forEach(q => {
+    const o = q.options[q.sel];
+    mult *= o.mult;
+    KEYS.forEach(k => { add[k] += o.add[k]; });
+  });
+  const share = d.fraction * d.count;
+  const out = {};
+  KEYS.forEach(k => { out[k] = Math.max(0, (d.base[k] * mult + add[k]) * share); });
+  out.low = Math.max(0, (d.low * mult + add.kcal) * share);
+  out.high = Math.max(0, (d.high * mult + add.kcal) * share);
+  return out;
+}
+
+/* Foods logged before, most frequent first. history is newest first. */
+function usuals(history, max) {
+  const map = new Map();
+  history.forEach(e => {
+    const key = String(e.name || '').trim().toLowerCase();
+    if (!key || e.type !== 'entry') return;
+    const u = map.get(key);
+    if (u) u.n++; else map.set(key, { key, n: 1, last: e });
+  });
+  return Array.from(map.values()).sort((a, b) => b.n - a.n || num(b.last.at) - num(a.last.at)).slice(0, max);
+}
+
+/* Remember which picker answers were chosen, newest first, one per food and question. */
+function mergeAnswers(list, food, questions) {
+  const out = (Array.isArray(list) ? list : []).slice();
+  questions.forEach(q => {
+    const rec = { food: String(food).slice(0, 70), q: q.prompt, a: q.options[q.sel].label };
+    const k = (rec.food + '|' + rec.q).toLowerCase();
+    const i = out.findIndex(x => (x.food + '|' + x.q).toLowerCase() === k);
+    if (i >= 0) out.splice(i, 1);
+    out.unshift(rec);
+  });
+  return out.slice(0, 40);
+}
+
+function draftFrom(e, meal) {
+  return {
+    name: e.name, source: 'repeat', basis: 'your usual amount',
+    base: { kcal: num(e.kcal), p: num(e.p), c: num(e.c), fib: num(e.fib), fs: num(e.fs), fi: num(e.fi), f: num(e.f), alc: num(e.alc),
+      sf: num(e.sf), as: num(e.as) },
+    low: num(e.kcal), high: num(e.kcal), questions: [], fraction: 1, count: 1, meal
+  };
+}
+
+/* Daily targets. Mifflin-St Jeor resting rate x activity + goal adjustment; protein by body weight;
+   fat as a share of calories; carbohydrate takes what is left. Returns null until every input is valid. */
+function calcTargets(p) {
+  if (!p || typeof p !== 'object') return null;
+  const lb = num(p.lb), age = num(p.age), inches = num(p.ft) * 12 + num(p.inch), af = num(p.af), fatPct = num(p.fatPct);
+  if (!(lb >= 60 && lb <= 700 && age >= 18 && age <= 110 && inches >= 48 && inches <= 95 && af >= 1.2 && af <= 1.9
+    && fatPct >= 20 && fatPct <= 35 && (p.sex === 'm' || p.sex === 'f'))) return null;
+  const kg = lb * 0.45359237, cm = inches * 2.54;
+  const rmr = 9.99 * kg + 6.25 * cm - 4.92 * age + (p.sex === 'm' ? 5 : -161);
+  const maint = rmr * af;
+  const kcal = Math.max(0, maint + num(p.adj));
+  const protein = PROTEIN_PER_KG * kg;
+  const fat = fatPct / 100 * kcal / 9;
+  const carbs = Math.max(0, (kcal - 4 * protein - 9 * fat) / 4);
+  const pct = g => kcal > 0 ? g / kcal * 100 : 0;
+  return { kg, cm, rmr, maint, kcal, p: protein, f: fat, c: carbs, sf: 0.1 * kcal / 9, as: 0.1 * kcal / 4,
+    pPct: pct(protein * 4), cPct: pct(carbs * 4), fPct: pct(fat * 9) };
+}
+
+/* name, kcal per gram (null when it is not one number), note */
+const MACROS = {
+  p: ['Protein', 4, ''],
+  c: ['Carbs', 4, 'Total carbohydrate, fiber included.'],
+  fib: ['Fiber', null, 'About 2 kcal per g for soluble fiber, 0 for insoluble.'],
+  f: ['Fat', 9, ''],
+  alc: ['Alcohol', 7, ''],
+  sf: ['Saturated fat', 9, 'Part of fat, not extra.'],
+  as: ['Added sugar', 4, 'Part of carbs, not extra.']
+};
+
+/* Which foods a macro came from, by meal. Snacks appear only when something was logged there. */
+function macroBreakdown(entries, key) {
+  return MEALS.map(([id, label]) => {
+    const items = entries.filter(e => e.meal === id && num(e[key]) >= 0.05)
+      .map(e => ({ name: String(e.name || 'Food'), g: num(e[key]), fs: num(e.fs), fi: num(e.fi) }))
+      .sort((a, b) => b.g - a.g);
+    return { id, label, items, total: items.reduce((s, x) => s + x.g, 0),
+      logged: entries.some(e => e.meal === id) };
+  }).filter(s => s.id !== 'snacks' || s.logged);
+}
+
+/* Nearest named places from an OpenStreetMap Overpass reply, closest first. */
+function nearest(elements, lat, lon, max) {
+  const rad = x => x * Math.PI / 180;
+  const dist = (a, b) => {
+    const h = Math.sin(rad(a - lat) / 2) ** 2 + Math.cos(rad(lat)) * Math.cos(rad(a)) * Math.sin(rad(b - lon) / 2) ** 2;
+    return 2 * 6371000 * Math.asin(Math.sqrt(h));
+  };
+  const seen = new Set(), out = [];
+  (Array.isArray(elements) ? elements : []).map(e => {
+    const la = e.lat != null ? e.lat : e.center && e.center.lat, lo = e.lon != null ? e.lon : e.center && e.center.lon;
+    const t = e.tags || {};
+    return la == null || lo == null || !t.name ? null
+      : { name: String(t.name).slice(0, 60), kind: String(t.cuisine || t.amenity || '').replace(/[_;]/g, ' ').slice(0, 30), m: dist(la, lo) };
+  }).filter(Boolean).sort((a, b) => a.m - b.m).forEach(x => {
+    const k = x.name.toLowerCase();
+    if (!seen.has(k) && out.length < (max || 8)) { seen.add(k); out.push(x); }
+  });
+  return out;
+}
+
+/* Claude's reply as JSON: the whole text, a fenced block, or the outermost braces. */
+function parseLoose(text) {
+  const s = String(text == null ? '' : text).trim();
+  const tries = [s];
+  const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/);
+  if (fence) tries.push(fence[1].trim());
+  const a = s.indexOf('{'), b = s.lastIndexOf('}');
+  if (a >= 0 && b > a) tries.push(s.slice(a, b + 1));
+  for (const t of tries) { try { return JSON.parse(t); } catch (e) { /* next */ } }
+  throw { code: 'invalid_json' };
+}
+
+function totals(entries) {
+  const t = { kcal: 0, p: 0, c: 0, fib: 0, fs: 0, fi: 0, f: 0, alc: 0, sf: 0, as: 0 };
+  entries.forEach(e => KEYS.forEach(k => { t[k] += num(e[k]); }));
+  return t;
+}
+
+function buildPrompt(hint, now, hasPhoto, known) {
+  const said = (hint || '').replace(/["\\]/g, ' ');
+  const clean = s => String(s == null ? '' : s).replace(/[\r\n"\\]/g, ' ').slice(0, 70);
+  const us = known && known.usuals ? known.usuals : [];
+  const ans = known && known.answers ? known.answers.slice(0, 20) : [];
+  const memory = [];
+  if (us.length) {
+    memory.push('', 'Foods this user has logged before, most frequent first:');
+    us.forEach((u, i) => memory.push((i + 1) + '. ' + clean(u.last.name) + ' \u2014 ' + Math.round(num(u.last.kcal)) + ' kcal, logged ' + u.n + (u.n === 1 ? ' time' : ' times')));
+    memory.push('If this is clearly the same food in a similar amount as one of these, set "usual" to its number and ask at most 1 question. Otherwise set "usual" to null. Do not match on a loose resemblance.');
+  }
+  if (ans.length) {
+    memory.push('', 'Answers this user chose before:');
+    ans.forEach(a => memory.push('- ' + clean(a.food) + ' / ' + clean(a.q) + ' -> ' + clean(a.a)));
+    memory.push('When you ask a similar question about a similar food, include their past answer as an option, make it the default, and make the base numbers reflect it.');
+  }
+  return [
+    hasPhoto
+      ? 'You are the photo-reading step of a calorie and macro tracking app. The attached photo or photos show ONE thing the user ate or drank. They may show the food itself, its package or nutrition label, a wrapper, or a menu line.'
+      : 'You are the estimating step of a calorie and macro tracking app. There is no photo. The user describes ONE thing they ate or drank: "' + said + '". Never use source "label". Use "brand" for a named chain or brand item, otherwise "estimate" with a typical portion, and set basis to the amount described.',
+    'Local time: ' + now + '.',
+    hasPhoto && said ? 'The user says: "' + said + '". Trust this over your own reading of the photo.' : '',
+    known && known.place ? 'The user is eating at: "' + clean(known.place.name) + '"' + (known.place.kind ? ' (' + clean(known.place.kind) + ')' : '') + '. If what they ate is an item this place sells and the place publishes nutrition, use source "brand" with the published numbers for that exact item and size; if you can search the web, find the official nutrition page first, with at most two searches. If nothing is published, use the place and its menu description to sharpen an "estimate".' : '',
+    '',
+    'Pick the best source and say which one you used:',
+    '- "label": a nutrition panel is readable. Use its numbers exactly. If the whole package amount can be worked out, report the WHOLE package and set basis like "the whole package (3 servings)". Otherwise report one serving and set basis like "1 serving (28 g)".',
+    '- "brand": a recognizable chain or brand item (wrapper, logo, packaging) with no readable panel. Use the published nutrition for the standard item as you know it. basis names the item, like "1 cheeseburger".',
+    '- "estimate": anything else. Estimate the portion shown, using anything in the photo for scale (hand, finger, fork, plate, glass). For restaurant food, lean toward the higher side. basis is like "the plate shown" or "the glass shown".',
+    '',
+    'kcal, protein_g, carbs_g, fiber_g, fat_g and alcohol_g cover the basis. carbs_g is total carbohydrate and already includes fiber_g, as on a US nutrition label. fiber_soluble_g and fiber_insoluble_g split fiber_g and must add up to it: use the split printed on the label when there is one, otherwise estimate it from the kind of food. saturated_fat_g is the saturated part of fat_g and added_sugar_g is the added-sugar part of carbs_g (sugars added in processing or preparation, not those naturally in fruit or milk): use the label when it lists them, otherwise estimate. Alcohol counts 7 kcal per gram and is not a carb. low_kcal and high_kcal give a plausible range for the basis; for "label" they equal kcal.',
+    '',
+    'questions: at most 2, and only when the answer could change kcal by 50 or more (cooking fat, dressing, sauce, cheese, sugary or diet mixer, drink size). Never ask about amounts of vegetables or fruit. Never ask how much was eaten; the app asks that itself. Each question has a prompt under 40 characters and 2 to 5 options. Each option has a label under 18 characters, "mult" (multiplier applied to the base numbers) and "add" (amounts added on top, may be negative). "default" is the index of your best guess from the photo. The base numbers must already reflect the default option, so the default option has mult 1 and all-zero add.',
+    '',
+    'default_fraction is the share of the basis most likely eaten: 0.25, 0.33, 0.5, 0.67 or 1. Use 1 unless the photo shows otherwise.',
+    '',
+    'If this is not food or drink, or cannot be made out, reply {"error":"short reason"}.',
+    memory.join('\n'),
+    '',
+    'Reply with only one JSON object in this shape:',
+    '{"name":"Grilled chicken salad","source":"estimate","basis":"the bowl shown","kcal":410,"protein_g":38,"carbs_g":14,"fiber_g":5,"fiber_soluble_g":1.5,"fiber_insoluble_g":3.5,"fat_g":22,"alcohol_g":0,"saturated_fat_g":4,"added_sugar_g":2,"low_kcal":340,"high_kcal":520,"default_fraction":1,"usual":null,"questions":[{"prompt":"Dressing?","default":1,"options":[{"label":"None","mult":1,"add":{"kcal":-120,"protein_g":0,"carbs_g":-2,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":-13,"alcohol_g":0}},{"label":"Vinaigrette","mult":1,"add":{"kcal":0,"protein_g":0,"carbs_g":0,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":0,"alcohol_g":0}},{"label":"Ranch","mult":1,"add":{"kcal":60,"protein_g":0,"carbs_g":1,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":7,"alcohol_g":0}}]}]}'
+  ].filter(l => l !== '').join('\n');
+}
+
+if (typeof module === 'object' && module.exports) {
+  module.exports = { normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, calcTargets, macroBreakdown, MACROS, nearest, parseLoose };
+  return;
+}
+
+/* ---------- configuration ---------- */
+const SUPABASE_URL = 'https://fshrvjskhmxaacswnjax.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_Tcq2hsgqMdWfcqyQUTutLg_8dyTYk8L';   /* publishable: safe to ship */
+const READ_URL = SUPABASE_URL + '/functions/v1/read-food';
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej({ code: 'timeout' }), ms))]);
+const ok = r => { if (r.error) throw r.error; return r.data; };
+const stamp = () => new Date().toISOString();
+
+/* ---------- storage: Supabase tables, one user's rows only (row-level security) ---------- */
+const store = {
+  uid: null, local: false, ready: Promise.resolve(),
+  async listDay(day) {
+    const rows = ok(await withTimeout(sb.from('entries').select('id,data').eq('day', day), 10000));
+    return rows.map(r => Object.assign({}, r.data, { id: r.id }));
+  },
+  async save(entry) {
+    ok(await withTimeout(sb.from('entries').upsert({ user_id: this.uid, id: entry.id, day: entry.day, at: entry.at, data: entry, updated_at: stamp() }), 10000));
+  },
+  async history() {
+    const rows = ok(await withTimeout(sb.from('entries').select('id,data').order('at', { ascending: false }).limit(150), 10000));
+    return rows.map(r => Object.assign({}, r.data, { id: r.id })).filter(e => e.type === 'entry');
+  },
+  async getPrefs() {
+    const row = ok(await withTimeout(sb.from('prefs').select('data').maybeSingle(), 10000));
+    return row && row.data ? row.data : {};
+  },
+  async setPrefs(prefs) {
+    ok(await withTimeout(sb.from('prefs').upsert({ user_id: this.uid, data: prefs, updated_at: stamp() }), 10000));
+  },
+  async remove(id) {
+    ok(await withTimeout(sb.from('entries').delete().eq('id', id), 10000));
+  }
+};
+
+/* ---------- photo reading: the server function holds the AI key ---------- */
+function toJpeg(file) {
+  return new Promise((res, rej) => {
+    const img = new Image(), u = URL.createObjectURL(file);
+    img.onload = () => {
+      const s = Math.min(1, 1568 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.naturalWidth * s)); c.height = Math.max(1, Math.round(img.naturalHeight * s));
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(u);
+      const d = c.toDataURL('image/jpeg', 0.85);
+      res({ media_type: 'image/jpeg', data: d.slice(d.indexOf(',') + 1) });
+    };
+    img.onerror = () => { URL.revokeObjectURL(u); rej({ code: 'image_rejected' }); };
+    img.src = u;
+  });
+}
+const ai = {
+  fn: true, maxImages: 3, ready: Promise.resolve(),
+  async read(files, hint, signal, known) {
+    const now = new Date().toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+    const images = await Promise.all(files.slice(0, this.maxImages).map(toJpeg));
+    const session = ok(await sb.auth.getSession()).session;
+    if (!session) throw { code: 'session_expired' };
+    let r;
+    try {
+      r = await fetch(READ_URL, {
+        method: 'POST', signal,
+        headers: { 'Content-Type': 'application/json', apikey: SUPABASE_KEY, Authorization: 'Bearer ' + session.access_token },
+        body: JSON.stringify({ prompt: buildPrompt(hint, now, files.length > 0, known), images, search: !!(known && known.place) })
+      });
+    } catch (e) { throw { code: e && e.name === 'AbortError' ? 'cancelled' : 'upstream_error' }; }
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw { code: body.code || (r.status === 401 ? 'session_expired' : 'upstream_error') };
+    const out = parseLoose(body.text);
+    if (out && typeof out === 'object') out._searched = !!body.searched;
+    return out;
+  }
+};
+
+function copyFor(err) {
+  switch (err && err.code) {
+    case 'not_granted': case 'sampling_disabled': case 'not_declared':
+    case 'capability_disabled': case 'capability_removed':
+      return 'Photo reading is turned off here. Allow this app to use Claude, then try again.';
+    case 'images_unavailable': return 'This view cannot send photos to Claude.';
+    case 'rate_limited':
+      return err.reason === 'usage_limit' ? 'You have reached your Claude usage limit. Try again later.'
+        : 'Too many readings at once. Wait a moment and try again.';
+    case 'image_rejected': return 'That photo could not be used. Try a JPEG or PNG under 20 MB.';
+    case 'refused': return 'Claude declined that photo. Try a different one.';
+    case 'session_expired': return 'Your sign-in has expired. Sign out and back in, then retry.';
+    case 'no_key': return 'The photo reader has no AI key yet. Add ANTHROPIC_API_KEY to the Supabase project.';
+    case 'daily_cap': return 'You have reached today\'s limit on readings. It resets at midnight UTC.';
+    case 'not_allowed': return 'This account is not approved to use the reader.';
+    case 'busy': return 'The AI service is busy. Wait a moment and try again.';
+    case 'invalid_json': case 'empty_completion': return 'The reading came back unclear. Try the photo again.';
+    default: return 'The reading was interrupted. Try again.';
+  }
+}
+
+/* ---------- screen ---------- */
+const $ = id => document.getElementById(id);
+const today = () => dayKey(new Date());
+const whole = x => String(Math.round(x));
+const state = { day: today(), entries: [], draft: null, alt: null, files: [], urls: [], hint: '', openMeal: null, loadSeq: 0, editing: null,
+  history: [], answers: [], known: Promise.resolve(), profile: null, form: null,
+  place: null, placeAt: 0, places: [], near: [], email: '' };
+const nowMeal = () => mealForHour(new Date().getHours() + new Date().getMinutes() / 60);
+let ctl = null;
+
+const savePrefs = () => store.setPrefs({ type: 'prefs', answers: state.answers, profile: state.profile, places: state.places });
+const PLACE_TTL = 2 * 3600 * 1000;
+const currentPlace = () => (state.place && Date.now() - state.placeAt < PLACE_TTL ? state.place : null);
+function show(id) {
+  ['signin', 'home', 'busy', 'result', 'meal', 'targets'].forEach(v => $(v).classList.toggle('on', v === id));
+}
+function note(id, text, bad) { const n = $(id); n.textContent = text || ''; n.classList.toggle('bad', !!bad); }
+
+function dayWords(k) {
+  const d = keyToDate(k);
+  const date = d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  if (k === today()) return ['Today', date];
+  if (k === shiftDay(today(), -1)) return ['Yesterday', date];
+  return [d.toLocaleDateString('en-US', { weekday: 'long' }), date];
+}
+
+function renderHome() {
+  const t = totals(state.entries);
+  $('totKcal').textContent = whole(t.kcal);
+  $('totP').textContent = whole(t.p); $('totC').textContent = whole(t.c);
+  $('totF').textContent = whole(t.f); $('totA').textContent = whole(t.alc);
+  $('totFib').textContent = whole(t.fib); $('totFs').textContent = whole(t.fs); $('totFi').textContent = whole(t.fi);
+  $('totSf').textContent = whole(t.sf); $('totAs').textContent = whole(t.as);
+  const T = calcTargets(state.profile), g = $('goalLine');
+  if (T) {
+    const left = Math.round(T.kcal) - Math.round(t.kcal);
+    g.textContent = 'of ' + whole(T.kcal) + ' \u00B7 ' + (left >= 0 ? left + ' left' : (-left) + ' over') + ' \u203A';
+    g.classList.toggle('over', left < 0);
+  } else { g.textContent = 'Set calorie and macro targets \u203A'; g.classList.remove('over'); }
+  $('tgP').textContent = T ? 'of ' + whole(T.p) : ''; $('tgC').textContent = T ? 'of ' + whole(T.c) : '';
+  $('tgF').textContent = T ? 'of ' + whole(T.f) : '';
+  $('tgSf').textContent = T ? ' of ' + whole(T.sf) + ' limit' : ''; $('tgAs').textContent = T ? ' of ' + whole(T.as) + ' limit' : '';
+  $('limSf').classList.toggle('over', !!T && t.sf > T.sf); $('limAs').classList.toggle('over', !!T && t.as > T.as);
+  const [name, date] = dayWords(state.day);
+  $('dayName').textContent = name; $('dayDate').textContent = date;
+  $('nextDay').disabled = state.day === today();
+  MEALS.forEach(([id]) => {
+    const list = state.entries.filter(e => e.meal === id);
+    $('mc-' + id).textContent = list.length ? list.length + (list.length === 1 ? ' item' : ' items') : '';
+    $('mk-' + id).textContent = list.length ? whole(totals(list).kcal) : '\u2014';
+  });
+}
+
+function buildMeals() {
+  const ul = $('meals');
+  MEALS.forEach(([id, label]) => {
+    const li = document.createElement('li');
+    const b = document.createElement('button'); b.type = 'button';
+    const n = document.createElement('span'); n.className = 'm-n'; n.textContent = label;
+    const c = document.createElement('span'); c.className = 'm-c'; c.id = 'mc-' + id;
+    const k = document.createElement('span'); k.className = 'm-k'; k.id = 'mk-' + id; k.textContent = '\u2014';
+    const a = document.createElement('span'); a.className = 'm-a'; a.textContent = '\u203A'; a.setAttribute('aria-hidden', 'true');
+    b.append(n, c, k, a);
+    b.addEventListener('click', () => openMeal(id));
+    li.append(b); ul.append(li);
+  });
+}
+
+async function loadDay() {
+  const seq = ++state.loadSeq;
+  note('homeNote', 'Loading your log\u2026');
+  try {
+    const list = await store.listDay(state.day);
+    if (seq !== state.loadSeq) return;
+    state.entries = list.sort((a, b) => num(a.at) - num(b.at));
+    renderHome();
+    note('homeNote', store.local ? 'Saved on this device only.'
+      : (list.length ? '' : 'Nothing logged yet. Photograph the food, its label, or the menu.'));
+  } catch (e) {
+    if (seq !== state.loadSeq) return;
+    state.entries = []; renderHome();
+    note('homeNote', 'Your saved log cannot be reached right now. New items may not save.', true);
+  }
+}
+
+function freeUrls() { state.urls.forEach(u => URL.revokeObjectURL(u)); state.urls = []; }
+
+async function startReading(files, hint) {
+  state.files = files;
+  freeUrls();
+  const box = $('thumbs'); box.textContent = '';
+  files.forEach(f => {
+    const u = URL.createObjectURL(f); state.urls.push(u);
+    const img = document.createElement('img'); img.alt = ''; img.src = u; box.append(img);
+  });
+  state.hint = hint;
+  $('busyTitle').textContent = files.length ? 'Reading your photo' : 'Working it out';
+  show('busy');
+  await ai.ready;
+  if (!ai.fn) return fail('Estimating is not available in this view. Open Plate Tally inside Claude.');
+  if (files.length && !ai.maxImages) return fail('This view cannot send photos to Claude.');
+  await state.known;
+  const list = usuals(state.history, 15);
+  ctl = new AbortController();
+  try {
+    const raw = await ai.read(files, hint, ctl.signal, { usuals: list, answers: state.answers, place: currentPlace() });
+    const d = normalize(raw);
+    if (raw && raw._searched && d.source === 'brand') d.source = 'menu';
+    if (d.error) return fail(d.error + (files.length ? ' Try another photo.' : ' Try describing it another way.'));
+    if (!files.length && d.source === 'estimate') d.source = 'text';
+    d.meal = state.editing && state.draft ? state.draft.meal : nowMeal();
+    state.alt = null; state.draft = d;
+    if (!state.editing && d.usual >= 1 && d.usual <= list.length) {
+      d.questions = d.questions.slice(0, 1);
+      state.alt = { usual: draftFrom(list[d.usual - 1].last, d.meal), fresh: d };
+      state.draft = state.alt.usual;
+    }
+    renderResult();
+    note('resNote', '');
+    show('result');
+  } catch (err) {
+    if (err && err.code === 'cancelled') { state.editing = null; show('home'); return; }
+    fail(copyFor(err));
+  }
+}
+function fail(msg) { state.editing = null; show('home'); note('homeNote', msg, true); }
+
+function chip(label, pressed, onTap) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'chip'; b.textContent = label;
+  b.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+  b.addEventListener('click', onTap);
+  return b;
+}
+
+function renderResult() {
+  const d = state.draft; if (!d) return;
+  const v = compute(d);
+  $('confirm').textContent = state.editing ? 'Save changes'
+    : (state.day === today() ? 'Add to today' : 'Add to ' + dayWords(state.day)[1]);
+  const th = $('rThumb'); th.hidden = !state.urls.length; if (state.urls.length) th.src = state.urls[0];
+  $('rName').textContent = d.name;
+  const pill = $('rSource'); pill.textContent = SOURCES[d.source]; pill.classList.toggle('est', d.source === 'estimate' || d.source === 'text');
+  if (d.source === 'brand' || d.source === 'menu') { const cp = currentPlace(); if (cp) pill.textContent += ' \u00B7 ' + cp.name.slice(0, 22); }
+  $('rKcal').textContent = whole(v.kcal);
+  $('rP').textContent = whole(v.p); $('rC').textContent = whole(v.c);
+  $('rF').textContent = whole(v.f); $('rA').textContent = whole(v.alc);
+  $('rFib').textContent = whole(v.fib); $('rFs').textContent = whole(v.fs); $('rFi').textContent = whole(v.fi);
+  $('rSf').textContent = whole(v.sf); $('rAs').textContent = whole(v.as);
+  $('rRange').textContent = Math.round(v.high) - Math.round(v.low) >= 20
+    ? 'Likely between ' + whole(v.low) + ' and ' + whole(v.high) : '';
+  const alt = state.alt, ub = $('usualChips'); ub.textContent = '';
+  $('rUsual').hidden = !alt;
+  if (alt) {
+    const pick = which => () => { alt[which].meal = state.draft.meal; state.draft = alt[which]; renderResult(); };
+    ub.append(chip('Your usual \u00B7 ' + whole(compute(alt.usual).kcal), d === alt.usual, pick('usual')));
+    ub.append(chip('This reading \u00B7 ' + whole(compute(alt.fresh).kcal), d === alt.fresh, pick('fresh')));
+  }
+  $('amtTitle').textContent = 'How much of ' + d.basis + '?';
+  const fr = $('fracChips'); fr.textContent = '';
+  FRACS.forEach(([val, label]) => fr.append(chip(label, d.fraction === val, () => { d.fraction = val; renderResult(); })));
+  $('cnt').textContent = '\u00D7' + d.count;
+  const qs = $('rQs'); qs.textContent = '';
+  d.questions.forEach(q => {
+    const wrap = document.createElement('div'); wrap.className = 'q';
+    const t = document.createElement('div'); t.className = 'q-t'; t.textContent = q.prompt;
+    const row = document.createElement('div'); row.className = 'chips'; row.setAttribute('role', 'group');
+    q.options.forEach((o, i) => row.append(chip(o.label, q.sel === i, () => { q.sel = i; renderResult(); })));
+    wrap.append(t, row); qs.append(wrap);
+  });
+  const mc = $('mealChips'); mc.textContent = '';
+  MEALS.forEach(([id, label]) => mc.append(chip(label, d.meal === id, () => { d.meal = id; renderResult(); })));
+}
+
+async function confirmDraft() {
+  const d = state.draft; if (!d) return;
+  const v = compute(d);
+  const r1 = x => Math.round(x * 10) / 10;
+  const entry = {
+    id: 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+    type: 'entry', day: state.day, meal: d.meal, at: Date.now(), place: currentPlace() ? currentPlace().name : '',
+    name: d.name, source: d.source, basis: d.basis, fraction: d.fraction, count: d.count,
+    kcal: r1(v.kcal), p: r1(v.p), c: r1(v.c), fib: r1(v.fib), fs: r1(v.fs), fi: r1(v.fi), f: r1(v.f), alc: r1(v.alc), sf: r1(v.sf), as: r1(v.as), low: r1(v.low), high: r1(v.high)
+  };
+  const btn = $('confirm'); btn.disabled = true;
+  const old = state.editing ? state.entries.find(x => x.id === state.editing) : null;
+  if (old) {
+    const upd = Object.assign({}, old, { meal: d.meal, name: d.name, source: d.source,
+      kcal: entry.kcal, p: entry.p, c: entry.c, fib: entry.fib, fs: entry.fs, fi: entry.fi, f: entry.f, alc: entry.alc, sf: entry.sf, as: entry.as, low: entry.low, high: entry.high });
+    try {
+      await store.save(upd);
+      const swap = l => l.map(x => x.id === upd.id ? upd : x);
+      state.entries = swap(state.entries); state.history = swap(state.history);
+      state.draft = null; state.alt = null; state.editing = null;
+      renderHome(); note('homeNote', 'Updated ' + upd.name + '.'); show('home');
+    } catch (e) {
+      note('resNote', 'That did not save. Check your connection and tap Save again.', true);
+    } finally { btn.disabled = false; }
+    return;
+  }
+  try {
+    await store.save(entry);
+    state.entries.push(entry); state.history.unshift(entry);
+    if (d.questions.length) {
+      state.answers = mergeAnswers(state.answers, d.name, d.questions);
+      savePrefs().catch(() => {});
+    }
+    state.draft = null; state.alt = null; freeUrls();
+    renderHome();
+    note('homeNote', store.local ? 'Saved on this device only.' : 'Added ' + entry.name + '.');
+    show('home');
+  } catch (e) {
+    note('resNote', 'That did not save. Check your connection and tap Add again.', true);
+  } finally { btn.disabled = false; }
+}
+
+function openMeal(id) {
+  state.openMeal = id; renderMeal(); show('meal');
+}
+function renderMeal() {
+  const id = state.openMeal;
+  const list = state.entries.filter(e => e.meal === id);
+  $('mealName').textContent = MEALS.find(m => m[0] === id)[1];
+  $('mealSub').textContent = dayWords(state.day)[0] + ' \u00B7 ' + whole(totals(list).kcal) + ' calories';
+  const ul = $('items'); ul.textContent = '';
+  if (!list.length) {
+    const li = document.createElement('li'); li.className = 'empty'; li.textContent = 'Nothing logged for this meal.';
+    ul.append(li); return;
+  }
+  list.forEach(e => {
+    const li = document.createElement('li');
+    const n = document.createElement('span'); n.className = 'i-n'; n.textContent = e.name;
+    const s = document.createElement('span'); s.className = 'i-s';
+    s.textContent = (SOURCES[e.source] || '') + ' \u00B7 P ' + whole(e.p) + ' C ' + whole(e.c) + ' Fiber ' + whole(e.fib) + ' F ' + whole(e.f)
+      + (num(e.alc) >= 0.5 ? ' Alc ' + whole(e.alc) : '');
+    n.append(s);
+    const k = document.createElement('span'); k.className = 'i-k'; k.textContent = whole(e.kcal);
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Remove';
+    b.addEventListener('click', async () => {
+      if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = 'Confirm'; return; }
+      b.disabled = true;
+      try {
+        await store.remove(e.id);
+        state.entries = state.entries.filter(x => x.id !== e.id);
+        state.history = state.history.filter(x => x.id !== e.id);
+        renderMeal(); renderHome();
+      } catch (err) { b.disabled = false; b.classList.remove('sure'); b.textContent = 'Retry'; }
+    });
+    const ed = document.createElement('button'); ed.type = 'button'; ed.className = 'i-edit';
+    ed.setAttribute('aria-label', 'Edit ' + e.name);
+    ed.append(n, k);
+    ed.addEventListener('click', () => openEdit(e));
+    li.append(ed, b); ul.append(li);
+  });
+}
+
+function openEdit(e) {
+  freeUrls(); state.files = []; state.alt = null; state.editing = e.id;
+  state.draft = {
+    name: e.name, source: SOURCES[e.source] ? e.source : 'estimate', basis: 'what you logged',
+    base: { kcal: num(e.kcal), p: num(e.p), c: num(e.c), fib: num(e.fib), fs: num(e.fs), fi: num(e.fi), f: num(e.f), alc: num(e.alc),
+      sf: num(e.sf), as: num(e.as) },
+    low: num(e.low) || num(e.kcal), high: num(e.high) || num(e.kcal),
+    questions: [], fraction: 1, count: 1, meal: e.meal
+  };
+  renderResult(); note('resNote', ''); show('result');
+}
+
+function readForm() {
+  const f = state.form;
+  f.age = $('tAge').value.trim(); f.lb = $('tLb').value.trim();
+  f.ft = $('tFt').value; f.inch = $('tIn').value; f.af = num($('tAf').value);
+  const adj = parseFloat($('tAdj').value.replace(/[^0-9.+\-]/g, ''));
+  f.adj = Number.isFinite(adj) ? Math.max(-2000, Math.min(2000, adj)) : 0;
+}
+function renderTargets() {
+  const f = state.form;
+  const row = (id, list, key) => {
+    const box = $(id); box.textContent = '';
+    list.forEach(([val, label]) => box.append(chip(label, f[key] === val, () => { readForm(); f[key] = val; renderTargets(); })));
+  };
+  row('sexChips', [['f', 'Female'], ['m', 'Male']], 'sex');
+  row('fatChips', [[20, '20'], [25, '25'], [30, '30'], [35, '35']], 'fatPct');
+  const T = calcTargets(f);
+  const set = (id, v) => { $(id).textContent = v; };
+  set('pKcal', T ? whole(T.kcal) : '\u2014');
+  set('pP', T ? whole(T.p) : '\u2014'); set('pC', T ? whole(T.c) : '\u2014'); set('pF', T ? whole(T.f) : '\u2014');
+  set('pPn', T ? PROTEIN_PER_KG + ' g/kg \u00B7 ' + whole(T.pPct) + '%' : '');
+  set('pCn', T ? 'the rest \u00B7 ' + whole(T.cPct) + '%' : '');
+  set('pFn', T ? whole(T.fPct) + '% of calories' : '');
+  set('pSf', T ? whole(T.sf) : '\u2014'); set('pAs', T ? whole(T.as) : '\u2014');
+  set('pNote', T ? 'Resting ' + whole(T.rmr) + ' \u00B7 maintenance ' + whole(T.maint) + ' \u00B7 ' + T.kg.toFixed(1) + ' kg'
+    : 'Fill in every field to see your targets. Ages 18 and up.');
+  let warn = '';
+  if (T && T.c <= 0) warn = 'Protein and fat already use all the calories. Raise the goal or lower fat.';
+  else if (T && (T.cPct < 45 || T.cPct > 65)) warn = 'Carbohydrate comes to ' + whole(T.cPct) + '% of calories, outside the usual 45 to 65%.';
+  note('tNote', warn, !!(T && T.c <= 0));
+  $('tSave').disabled = !T;
+}
+function openTargets() {
+  const p = state.profile || {};
+  state.form = { sex: p.sex || '', age: p.age || '', lb: p.lb || '', ft: p.ft || '5', inch: p.inch || '6',
+    af: num(p.af) || 0, adj: num(p.adj), fatPct: num(p.fatPct) || 30 };
+  const f = state.form;
+  $('tAge').value = f.age; $('tLb').value = f.lb; $('tFt').value = f.ft; $('tIn').value = f.inch; $('tAf').value = f.af ? String(f.af) : '';
+  $('tAdj').value = f.adj ? (f.adj > 0 ? '+' : '') + f.adj : '';
+  renderTargets(); show('targets');
+}
+
+function openMacro(key) {
+  const meta = MACROS[key]; if (!meta) return;
+  const g1 = x => String(Math.round(x * 10) / 10);
+  const total = totals(state.entries)[key];
+  $('macroTitle').textContent = meta[0] + ' \u00B7 ' + g1(total) + ' g ' + dayWords(state.day)[0].toLowerCase();
+  let sub = meta[1] == null ? meta[2]
+    : meta[1] + ' kcal per g \u00B7 ' + g1(total) + ' g = ' + whole(total * meta[1]) + ' kcal' + (meta[2] ? ' \u00B7 ' + meta[2] : '');
+  $('macroSub').textContent = sub;
+  const body = $('macroBody'); body.textContent = '';
+  macroBreakdown(state.entries, key).forEach(sec => {
+    const hd = document.createElement('div'); hd.className = 'm-sec';
+    const a = document.createElement('span'); a.textContent = sec.label;
+    const b = document.createElement('span'); b.textContent = g1(sec.total) + ' g';
+    hd.append(a, b); body.append(hd);
+    if (!sec.items.length) {
+      const n = document.createElement('div'); n.className = 'm-none';
+      n.textContent = sec.logged ? 'None in this meal.' : 'Nothing logged.'; body.append(n);
+    }
+    sec.items.forEach(it => {
+      const row = document.createElement('div'); row.className = 'm-row';
+      const n = document.createElement('span'); n.textContent = it.name;
+      const v = document.createElement('span');
+      v.textContent = g1(it.g) + ' g' + (key === 'fib' && (it.fs || it.fi) ? ' (' + g1(it.fs) + ' sol, ' + g1(it.fi) + ' insol)' : '');
+      row.append(n, v); body.append(row);
+    });
+  });
+  $('macro').classList.add('on');
+}
+
+/* ---------- wiring ---------- */
+(() => {
+  const tap = (el, key) => {
+    el.setAttribute('role', 'button'); el.tabIndex = 0;
+    el.addEventListener('click', () => openMacro(key));
+    el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openMacro(key); } });
+  };
+  const cells = document.querySelectorAll('#home .macros > div');
+  ['p', 'c', 'fib', 'f', 'alc'].forEach((k, i) => tap(cells[i], k));
+  tap($('limSf'), 'sf'); tap($('limAs'), 'as');
+  $('macroClose').addEventListener('click', () => $('macro').classList.remove('on'));
+  $('macro').addEventListener('click', e => { if (e.target === $('macro')) $('macro').classList.remove('on'); });
+})();
+ACTIVITY.forEach(([v, l]) => { const o = document.createElement('option'); o.value = String(v); o.textContent = l + ' (\u00D7' + v + ')'; $('tAf').append(o); });
+(() => { const s = $('tIn'); for (let i = 0; i < 12; i++) { const o = document.createElement('option'); o.value = String(i); o.textContent = String(i); s.append(o); } })();
+$('goalLine').addEventListener('click', openTargets);
+['tAge', 'tLb', 'tAdj'].forEach(id => $(id).addEventListener('input', () => { readForm(); renderTargets(); }));
+['tFt', 'tIn', 'tAf'].forEach(id => $(id).addEventListener('change', () => { readForm(); renderTargets(); }));
+$('tCancel').addEventListener('click', () => show('home'));
+$('tSave').addEventListener('click', async () => {
+  readForm();
+  if (!calcTargets(state.form)) return;
+  const btn = $('tSave'); btn.disabled = true;
+  const before = state.profile;
+  state.profile = Object.assign({}, state.form);
+  try { await state.known; await savePrefs(); renderHome(); note('homeNote', 'Targets saved.'); show('home'); }
+  catch (e) { state.profile = before; note('tNote', 'That did not save. Check your connection and try again.', true); }
+  finally { btn.disabled = false; }
+});
+buildMeals();
+renderHome();
+
+function renderPlace() {
+  const p = currentPlace();
+  $('placeLine').textContent = 'Eating at: ' + (p ? p.name : 'not set') + ' \u203A';
+}
+let started = false;
+function start(session) {
+  if (started) return;
+  started = true;
+  store.uid = session.user.id; state.email = session.user.email || '';
+  try {
+    const saved = JSON.parse(localStorage.getItem('platetally.place') || 'null');
+    if (saved && saved.p && saved.at) { state.place = saved.p; state.placeAt = saved.at; }
+  } catch (e) { /* no saved place */ }
+  renderPlace();
+  show('home');
+  state.known = Promise.all([store.history(), store.getPrefs()]).then(([hist, prefs]) => {
+    state.history = hist;
+    state.answers = Array.isArray(prefs.answers) ? prefs.answers : [];
+    state.profile = prefs.profile && typeof prefs.profile === 'object' ? prefs.profile : null;
+    state.places = Array.isArray(prefs.places) ? prefs.places : [];
+    renderHome();
+  }).catch(() => {});
+  loadDay();
+}
+
+const closeSheets = () => { ['fix', 'add', 'place', 'macro'].forEach(id => $(id).classList.remove('on')); };
+const picked = (id, max, then) => $(id).addEventListener('change', e => {
+  const files = Array.from(e.target.files || []).slice(0, max);
+  e.target.value = '';
+  closeSheets();
+  if (files.length) then(files);
+});
+picked('pick', 1, files => { state.editing = null; startReading(files, ''); });
+picked('pickLib', 3, files => { state.editing = null; startReading(files, ''); });
+picked('pickMore', 1, files => startReading(state.files.concat(files).slice(0, 3), state.hint));
+
+async function openAdd() {
+  $('desc').value = '';
+  $('recentWrap').hidden = true;
+  $('add').classList.add('on');
+  await state.known;
+  const list = usuals(state.history, 8);
+  const box = $('recents'); box.textContent = '';
+  list.forEach(u => box.append(chip(String(u.last.name).slice(0, 26), false, () => {
+    closeSheets(); freeUrls(); state.files = []; state.alt = null; state.editing = null;
+    state.draft = draftFrom(u.last, nowMeal());
+    renderResult(); note('resNote', ''); show('result');
+  })));
+  $('recentWrap').hidden = !list.length;
+}
+$('addOpen').addEventListener('click', openAdd);
+$('addClose').addEventListener('click', closeSheets);
+$('addGo').addEventListener('click', () => {
+  const text = $('desc').value.trim();
+  if (!text) { $('desc').focus(); return; }
+  closeSheets(); state.editing = null;
+  startReading([], text);
+});
+$('desc').addEventListener('keydown', e => { if (e.key === 'Enter') $('addGo').click(); });
+$('stop').addEventListener('click', () => { if (ctl) ctl.abort(); state.editing = null; show('home'); });
+$('prevDay').addEventListener('click', () => { state.day = shiftDay(state.day, -1); state.entries = []; renderHome(); loadDay(); });
+$('nextDay').addEventListener('click', () => {
+  if (state.day === today()) return;
+  state.day = shiftDay(state.day, 1); state.entries = []; renderHome(); loadDay();
+});
+$('cntDown').addEventListener('click', () => { const d = state.draft; if (d && d.count > 1) { d.count--; renderResult(); } });
+$('cntUp').addEventListener('click', () => { const d = state.draft; if (d && d.count < 12) { d.count++; renderResult(); } });
+$('confirm').addEventListener('click', confirmDraft);
+$('mealBack').addEventListener('click', () => show('home'));
+$('fixOpen').addEventListener('click', () => {
+  $('hint').value = '';
+  $('fixMore').hidden = !!state.editing || !state.files.length || state.files.length >= 3;
+  $('fixRetake').hidden = !!state.editing;
+  $('fixDrop').textContent = state.editing ? 'Cancel edit' : 'Discard';
+  $('hint').placeholder = state.editing ? 'Say what it really was, e.g. large fries'
+    : 'Say what it is, e.g. turkey burger, no bun';
+  $('fix').classList.add('on');
+});
+$('fixClose').addEventListener('click', () => $('fix').classList.remove('on'));
+$('fixDrop').addEventListener('click', () => {
+  $('fix').classList.remove('on'); state.draft = null; state.alt = null; state.editing = null; freeUrls(); note('homeNote', ''); show('home');
+});
+$('fixGo').addEventListener('click', () => {
+  const hint = $('hint').value.trim();
+  if (!hint) { $('hint').focus(); return; }
+  $('fix').classList.remove('on');
+  startReading(state.files, hint);
+});
+$('hint').addEventListener('keydown', e => { if (e.key === 'Enter') $('fixGo').click(); });
+
+/* ----- where you are eating ----- */
+function placeStatus(t) { $('placeStatus').textContent = t; }
+function setPlace(p) {
+  state.place = p; state.placeAt = Date.now();
+  try { localStorage.setItem('platetally.place', JSON.stringify({ p, at: state.placeAt })); } catch (e) { /* session only */ }
+  if (p) {
+    state.places = [p].concat(state.places.filter(x => x.name.toLowerCase() !== p.name.toLowerCase())).slice(0, 8);
+    state.known.then(() => savePrefs()).catch(() => {});
+  }
+  renderPlace(); closeSheets();
+}
+function renderPlaceChips() {
+  const box = $('placeChips'); box.textContent = '';
+  const cur = currentPlace(), names = new Set();
+  const add = (p, label) => {
+    const k = p.name.toLowerCase(); if (names.has(k)) return; names.add(k);
+    box.append(chip(label, !!cur && cur.name.toLowerCase() === k, () => setPlace({ name: p.name, kind: p.kind || '' })));
+  };
+  state.near.forEach(p => add(p, p.name.slice(0, 24) + ' \u00B7 ' + Math.round(p.m) + ' m'));
+  state.places.forEach(p => add(p, p.name.slice(0, 28)));
+}
+async function findNear() {
+  if (!navigator.geolocation) { placeStatus('This browser cannot share location. Type the place name instead.'); return; }
+  placeStatus('Finding where you are\u2026');
+  let pos;
+  try {
+    pos = await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej,
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }));
+  } catch (e) {
+    placeStatus(e && e.code === 1 ? 'Location is turned off for this site. Type the place name instead.'
+      : 'Your location could not be found. Type the place name instead.');
+    return;
+  }
+  placeStatus('Looking for restaurants nearby\u2026');
+  const lat = pos.coords.latitude, lon = pos.coords.longitude;
+  const f = '[amenity~"^(restaurant|fast_food|cafe|bar|pub|food_court|ice_cream)$"][name]';
+  const q = '[out:json][timeout:8];(node(around:150,' + lat + ',' + lon + ')' + f + ';way(around:150,' + lat + ',' + lon + ')' + f + ';);out center 30;';
+  try {
+    const r = await withTimeout(fetch('https://overpass-api.de/api/interpreter', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(q)
+    }), 12000);
+    state.near = nearest((await r.json()).elements, lat, lon, 8);
+  } catch (e) { placeStatus('The place lookup did not answer. Type the place name instead.'); return; }
+  placeStatus(state.near.length ? 'Nearby, closest first' : 'No restaurants found within 150 m. Type the name instead.');
+  renderPlaceChips();
+}
+$('placeLine').addEventListener('click', () => {
+  $('placeOther').value = ''; placeStatus(''); renderPlaceChips();
+  $('place').classList.add('on');
+  findNear();
+});
+$('placeNear').addEventListener('click', findNear);
+$('placeNone').addEventListener('click', () => setPlace(null));
+$('placeClose').addEventListener('click', closeSheets);
+$('placeUse').addEventListener('click', () => {
+  const name = $('placeOther').value.trim();
+  if (!name) { $('placeOther').focus(); return; }
+  setPlace({ name: name.slice(0, 60), kind: '' });
+});
+$('placeOther').addEventListener('keydown', e => { if (e.key === 'Enter') $('placeUse').click(); });
+
+/* ----- sign in and out ----- */
+const authCopy = e => {
+  const m = String(e && e.message || '').toLowerCase();
+  if (m.includes('allow-list') || m.includes('database error') || m.includes('signups not allowed')) return 'That email is not approved for Plate Tally.';
+  if (m.includes('rate') || m.includes('security purposes')) return 'Too many emails requested. Wait a minute and try again.';
+  if (m.includes('expired') || m.includes('invalid')) return 'That code did not work. Check it or request a new email.';
+  return 'Sign-in did not go through. Check your connection and try again.';
+};
+$('siSend').addEventListener('click', async () => {
+  const email = $('siEmail').value.trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { note('siNote', 'Enter your email address.', true); $('siEmail').focus(); return; }
+  const btn = $('siSend'); btn.disabled = true; note('siNote', 'Sending\u2026');
+  const r = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
+  btn.disabled = false;
+  if (r.error) { note('siNote', authCopy(r.error), true); return; }
+  $('siCodeWrap').hidden = false;
+  note('siNote', 'Email sent to ' + email + '. Open the link on this device, or type the code here.');
+});
+$('siVerify').addEventListener('click', async () => {
+  const email = $('siEmail').value.trim().toLowerCase(), token = $('siCode').value.replace(/\D/g, '');
+  if (!token) { $('siCode').focus(); return; }
+  const btn = $('siVerify'); btn.disabled = true;
+  const r = await sb.auth.verifyOtp({ email, token, type: 'email' });
+  btn.disabled = false;
+  if (r.error) { note('siNote', authCopy(r.error), true); return; }
+  if (r.data && r.data.session) start(r.data.session);
+});
+$('siEmail').addEventListener('keydown', e => { if (e.key === 'Enter') $('siSend').click(); });
+$('siCode').addEventListener('keydown', e => { if (e.key === 'Enter') $('siVerify').click(); });
+$('signOut').addEventListener('click', async () => {
+  try { await sb.auth.signOut(); } catch (e) { /* reload clears the screen either way */ }
+  location.reload();
+});
+sb.auth.onAuthStateChange((event, session) => { if (session && (event === 'SIGNED_IN' || event === 'INITIAL_SESSION')) start(session); });
+sb.auth.getSession().then(r => { if (r.data && r.data.session) start(r.data.session); else if (!started) show('signin'); })
+  .catch(() => { if (!started) show('signin'); });
+})();
+</script>
+</body>
+</html>

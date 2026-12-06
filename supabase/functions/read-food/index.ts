@@ -1,0 +1,91 @@
+// Plate Tally photo reader.
+// Takes the app's prompt and up to three photos from a signed-in, approved user,
+// asks Claude to read them, and returns Claude's reply. The Anthropic key lives
+// only here, as the ANTHROPIC_API_KEY secret of this Supabase project.
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "jsr:@supabase/supabase-js@2";
+
+const MODEL = "claude-sonnet-5-5";
+const DAILY_CAP = 100; // readings per person per day (UTC)
+const MAX_PROMPT = 30000; // characters
+const MAX_IMAGE = 7_000_000; // base64 characters, about 5 MB
+const TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+const reply = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  if (req.method !== "POST") return reply(405, { code: "method" });
+
+  const key = Deno.env.get("ANTHROPIC_API_KEY");
+  if (!key) return reply(503, { code: "no_key" });
+
+  // Who is asking? The count below fails unless they are signed in and on the allow-list.
+  const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
+    global: { headers: { Authorization: req.headers.get("Authorization") ?? "" } },
+  });
+  const { data: used, error } = await supabase.rpc("bump_usage");
+  if (error) return reply(403, { code: "not_allowed" });
+  if (typeof used === "number" && used > DAILY_CAP) return reply(429, { code: "daily_cap", cap: DAILY_CAP });
+
+  let body: { prompt?: unknown; images?: unknown; search?: unknown };
+  try {
+    body = await req.json();
+  } catch {
+    return reply(400, { code: "invalid_request" });
+  }
+  const prompt = typeof body.prompt === "string" ? body.prompt : "";
+  if (!prompt || prompt.length > MAX_PROMPT) return reply(400, { code: "invalid_request" });
+
+  const images = (Array.isArray(body.images) ? body.images : []).slice(0, 3);
+  const content: unknown[] = [];
+  for (const im of images) {
+    const type = im && typeof im.media_type === "string" ? im.media_type : "";
+    const data = im && typeof im.data === "string" ? im.data : "";
+    if (!TYPES.includes(type) || !data || data.length > MAX_IMAGE) return reply(400, { code: "image_rejected" });
+    content.push({ type: "image", source: { type: "base64", media_type: type, data } });
+  }
+  content.push({ type: "text", text: prompt });
+
+  const payload: Record<string, unknown> = {
+    model: MODEL,
+    max_tokens: 2000,
+    messages: [{ role: "user", content }],
+  };
+  // Only when the user said where they are eating: let Claude look up that place's published nutrition.
+  if (body.search === true) payload.tools = [{ type: "web_search_20250305", name: "web_search", max_uses: 2 }];
+
+  let r: Response;
+  try {
+    r = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch (e) {
+    console.error("anthropic fetch failed", String(e));
+    return reply(502, { code: "upstream_error" });
+  }
+  if (!r.ok) {
+    console.error("anthropic", r.status, (await r.text()).slice(0, 500));
+    return reply(502, { code: r.status === 429 || r.status === 529 ? "busy" : "upstream_error" });
+  }
+
+  const out = await r.json();
+  const blocks: { type: string; text?: string }[] = Array.isArray(out.content) ? out.content : [];
+  // With a web search, the answer is the text that follows the last search result.
+  let from = 0;
+  blocks.forEach((b, i) => {
+    if (b.type === "web_search_tool_result") from = i + 1;
+  });
+  const text = blocks.slice(from).filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
+  if (out.stop_reason === "refusal") return reply(422, { code: "refused" });
+  if (!text.trim()) return reply(502, { code: "empty_completion" });
+  return reply(200, { text, searched: blocks.some((b) => b.type === "server_tool_use") });
+});
