@@ -198,12 +198,16 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
       <div class="rule thick"></div>
       <div class="fld"><label for="siEmail">Email</label>
         <input id="siEmail" type="email" inputmode="email" autocomplete="email" autocapitalize="off"></div>
-      <button class="primary" id="siSend" type="button" style="flex:none;margin-top:10px">Email me a sign-in link</button>
+      <div class="fld" style="margin-top:8px"><label for="siPass">Password</label>
+        <input id="siPass" type="password" autocomplete="current-password" maxlength="72"></div>
+      <button class="primary" id="siIn" type="button" style="flex:none;margin-top:10px">Sign in</button>
+      <div class="rule mid" style="margin-top:14px"></div>
+      <div class="q-t" style="margin-top:6px">No password yet? Sign in once by email link in Safari, then set a password under Daily targets, Account.</div>
+      <button class="secondary" id="siSend" type="button" style="width:100%;flex:none">Email me a sign-in link</button>
       <div id="siCodeWrap" hidden>
-        <div class="rule mid" style="margin-top:14px"></div>
-        <div class="fld"><label for="siCode">Code from the email, if it shows one</label>
+        <div class="fld" style="margin-top:8px"><label for="siCode">Code from the email, if it shows one</label>
           <input id="siCode" type="text" inputmode="numeric" maxlength="8" autocomplete="one-time-code"></div>
-        <button class="secondary" id="siVerify" type="button" style="width:100%;margin-top:10px">Sign in with code</button>
+        <button class="secondary" id="siVerify" type="button" style="width:100%;margin-top:8px">Sign in with code</button>
       </div>
     </div>
     <p class="note" id="siNote" role="status"></p>
@@ -320,7 +324,7 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
     <div class="sheet">
       <div class="head">
         <h2 class="title" style="font-size:28px">Daily targets</h2>
-        <div class="nav"><button id="signOut" type="button" style="height:30px;font-size:13px">Sign out</button></div>
+        <div class="nav"><button id="signOut" type="button" style="height:30px;font-size:13px">Account</button></div>
       </div>
       <div class="rule thick"></div>
       <div class="form">
@@ -442,6 +446,21 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
       <label for="pickDish" id="dishShoot" role="button" tabindex="0">Photograph it</label>
       <button id="dishRemove" type="button">Remove</button>
       <button id="dishClose" type="button">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<div class="fix" id="acct" role="dialog" aria-modal="true" aria-labelledby="acctTitle">
+  <div class="fix-box">
+    <h3 id="acctTitle">Account</h3>
+    <div class="sub" id="acctEmail"></div>
+    <div class="fld"><label for="acctPass">New password, for signing in from the Home Screen app</label>
+      <input id="acctPass" type="password" autocomplete="new-password" maxlength="72"></div>
+    <div class="q-t" id="acctStatus" role="status"></div>
+    <div class="row">
+      <button class="go" id="acctSave" type="button">Save password</button>
+      <button id="acctOut" type="button">Sign out</button>
+      <button id="acctClose" type="button">Close</button>
     </div>
   </div>
 </div>
@@ -1306,7 +1325,7 @@ const labelKey = (el, input) => el.addEventListener('keydown', e => {
 labelKey($('shoot'), 'pick'); labelKey($('fixRetake'), 'pick');
 labelKey($('fixMore'), 'pickMore'); labelKey($('addLib'), 'pickLib');
 
-const closeSheets = () => { ['fix', 'add', 'macro', 'dish'].forEach(id => $(id).classList.remove('on')); };
+const closeSheets = () => { ['fix', 'add', 'macro', 'dish', 'acct'].forEach(id => $(id).classList.remove('on')); };
 const picked = (id, max, then) => $(id).addEventListener('change', e => {
   const files = Array.from(e.target.files || []).slice(0, max);
   e.target.value = '';
@@ -1494,6 +1513,7 @@ const authCopy = e => {
   const m = String(e && e.message || '').toLowerCase();
   if (m.includes('allow-list') || m.includes('database error') || m.includes('signups not allowed')) return 'That email is not approved for Plate Tally.';
   if (m.includes('rate') || m.includes('security purposes')) return 'Too many emails requested. Wait a minute and try again.';
+  if (m.includes('invalid login')) return 'Email or password is wrong. If you have not set a password yet, use the email link.';
   if (m.includes('expired') || m.includes('invalid')) return 'That code did not work. Check it or request a new email.';
   return 'Sign-in did not go through. Check your connection and try again.';
 };
@@ -1518,7 +1538,34 @@ $('siVerify').addEventListener('click', async () => {
 });
 $('siEmail').addEventListener('keydown', e => { if (e.key === 'Enter') $('siSend').click(); });
 $('siCode').addEventListener('keydown', e => { if (e.key === 'Enter') $('siVerify').click(); });
-$('signOut').addEventListener('click', async () => {
+$('siIn').addEventListener('click', async () => {
+  const email = $('siEmail').value.trim().toLowerCase(), password = $('siPass').value;
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { note('siNote', 'Enter your email address.', true); $('siEmail').focus(); return; }
+  if (!password) { note('siNote', 'Enter your password, or use the email link below.', true); $('siPass').focus(); return; }
+  const btn = $('siIn'); btn.disabled = true; note('siNote', 'Signing in\u2026');
+  const r = await sb.auth.signInWithPassword({ email, password });
+  btn.disabled = false;
+  if (r.error) { note('siNote', authCopy(r.error), true); return; }
+  $('siPass').value = '';
+  if (r.data && r.data.session) start(r.data.session);
+});
+$('siPass').addEventListener('keydown', e => { if (e.key === 'Enter') $('siIn').click(); });
+$('signOut').addEventListener('click', () => {
+  $('acctEmail').textContent = 'Signed in as ' + state.email;
+  $('acctPass').value = ''; $('acctStatus').textContent = '';
+  $('acct').classList.add('on');
+});
+$('acctClose').addEventListener('click', () => $('acct').classList.remove('on'));
+$('acctSave').addEventListener('click', async () => {
+  const password = $('acctPass').value;
+  if (password.length < 8) { $('acctStatus').textContent = 'Use at least 8 characters.'; $('acctPass').focus(); return; }
+  const btn = $('acctSave'); btn.disabled = true; $('acctStatus').textContent = 'Saving\u2026';
+  const r = await sb.auth.updateUser({ password });
+  btn.disabled = false; $('acctPass').value = '';
+  $('acctStatus').textContent = r.error ? 'That did not save: ' + String(r.error.message || 'try again').slice(0, 90)
+    : 'Password saved. Use it with your email to sign in from the Home Screen app.';
+});
+$('acctOut').addEventListener('click', async () => {
   try { await sb.auth.signOut(); } catch (e) { /* reload clears the screen either way */ }
   location.reload();
 });
