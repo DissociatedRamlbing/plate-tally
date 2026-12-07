@@ -113,6 +113,13 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
   background:var(--card);color:var(--ink);font-size:16px}
 .s2{grid-column:span 2}.s3{grid-column:span 3}.s4{grid-column:span 4}.s6{grid-column:span 6}
 .cal.small .cal-v{font-size:44px}
+.hand{display:block;width:100%;height:128px;margin:2px 0 0}
+.h-skin rect{fill:var(--paper);stroke:var(--ink);stroke-width:2}
+.h-crease{fill:none;stroke:var(--muted);stroke-width:1.2}
+.h-line path{fill:none;stroke:var(--accent);stroke-width:2;stroke-linecap:round}
+.h-line .h-dash{stroke-dasharray:5 4}
+.h-tag circle{fill:var(--ink)}
+.h-tag text{fill:var(--card);font-family:var(--display);font-weight:800;font-size:10px;text-anchor:middle}
 
 /* result */
 .r-head{display:flex;gap:10px;align-items:center}
@@ -363,11 +370,37 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
       <div class="form">
         <div class="fld s6"><div class="q-t" id="unitT">Units</div>
           <div class="chips" id="unitChips" role="group" aria-labelledby="unitT"></div></div>
-        <div class="fld s6"><div class="q-t">My hand. A finger beside the food becomes a ruler.</div></div>
-        <div class="fld s3"><label for="hIndex">Index finger length</label><input id="hIndex" type="text" inputmode="decimal" maxlength="6" autocomplete="off"></div>
-        <div class="fld s3"><label for="hWidth">Index finger width</label><input id="hWidth" type="text" inputmode="decimal" maxlength="6" autocomplete="off"></div>
-        <div class="fld s3"><label for="hThumb">Thumb length</label><input id="hThumb" type="text" inputmode="decimal" maxlength="6" autocomplete="off"></div>
-        <div class="fld s3"><label for="hSpan">Thumb tip to index tip</label><input id="hSpan" type="text" inputmode="decimal" maxlength="6" autocomplete="off"></div>
+        <div class="fld s6"><div class="q-t">My hand. A finger beside the food becomes a ruler.
+            <button class="goal" id="handHelp" type="button" style="padding:0 0 0 6px" hidden>How to measure &#8250;</button></div>
+          <svg class="hand" id="handPic" viewBox="0 0 200 140" role="img" aria-labelledby="handT handD">
+            <title id="handT">How to measure your hand</title>
+            <desc id="handD">A hand held in an L shape. A is the index finger from its base crease to the tip. B is across the index finger at the middle knuckle. C is the thumb from its base crease to the tip. D is straight from the thumb tip to the index fingertip.</desc>
+            <g class="h-skin">
+              <rect x="46" y="14" width="18" height="74" rx="9"/>
+              <rect x="66" y="66" width="11" height="22" rx="5.5"/>
+              <rect x="78" y="68" width="11" height="22" rx="5.5"/>
+              <rect x="90" y="71" width="10" height="22" rx="5"/>
+              <rect x="88" y="96" width="66" height="18" rx="9"/>
+              <rect x="40" y="78" width="62" height="54" rx="13"/>
+            </g>
+            <path class="h-crease" d="M47 80h16M99 97v16M47 44h16"/>
+            <g class="h-line">
+              <path d="M34 14v66M30 14h8M30 80h8"/>
+              <path d="M43 44h24M43 40v8M67 40v8"/>
+              <path d="M99 122h55M99 118v8M154 118v8"/>
+              <path class="h-dash" d="M57 13L153 103"/>
+            </g>
+            <g class="h-tag">
+              <circle cx="20" cy="47" r="8"/><text x="20" y="50.5">A</text>
+              <circle cx="80" cy="44" r="8"/><text x="80" y="47.5">B</text>
+              <circle cx="126" cy="132" r="8"/><text x="126" y="135.5">C</text>
+              <circle cx="116" cy="50" r="8"/><text x="116" y="53.5">D</text>
+            </g>
+          </svg></div>
+        <div class="fld s3"><label for="hIndex">A &middot; Index finger length</label><input id="hIndex" type="text" inputmode="decimal" maxlength="6" autocomplete="off"></div>
+        <div class="fld s3"><label for="hWidth">B &middot; Index finger width</label><input id="hWidth" type="text" inputmode="decimal" maxlength="6" autocomplete="off"></div>
+        <div class="fld s3"><label for="hThumb">C &middot; Thumb length</label><input id="hThumb" type="text" inputmode="decimal" maxlength="6" autocomplete="off"></div>
+        <div class="fld s3"><label for="hSpan">D &middot; Thumb tip to index tip</label><input id="hSpan" type="text" inputmode="decimal" maxlength="6" autocomplete="off"></div>
       </div>
       <div class="rule mid" style="margin-top:8px"></div>
       <div class="q-t" style="margin-top:2px">My dishes. Tap one to change it.</div>
@@ -1382,6 +1415,11 @@ function renderMeasure() {
     readHand(); state.units = val; renderMeasure();
   })));
   HAND.forEach(([id, k]) => { $(id).value = lenOut(state.hand[k]); $(id).placeholder = u; });
+  /* once all four are filled in, the diagram folds away to leave room for the dish list */
+  const done = HAND.every(([, k]) => num(state.hand[k]) > 0);
+  $('handPic').style.display = done && !state.showHand ? 'none' : '';
+  $('handHelp').hidden = !done;
+  $('handHelp').textContent = (state.showHand ? 'Hide diagram' : 'How to measure') + ' \u203A';
   const ul = $('dishList'); ul.textContent = '';
   if (!state.dishes.length) {
     const li = document.createElement('li'); li.className = 'empty';
@@ -1419,7 +1457,8 @@ async function persistMeasure(okText, noteId) {
   try { await state.known; await savePrefs(); renderMeasureLine(); note(noteId, okText); return true; }
   catch (e) { note(noteId, 'That did not save. Check your connection and try again.', true); return false; }
 }
-$('measureLine').addEventListener('click', () => { note('mNote', ''); renderMeasure(); show('measure'); });
+$('measureLine').addEventListener('click', () => { note('mNote', ''); state.showHand = false; renderMeasure(); show('measure'); });
+$('handHelp').addEventListener('click', () => { readHand(); state.showHand = !state.showHand; renderMeasure(); });
 $('mBack').addEventListener('click', () => { renderMeasureLine(); show('home'); });
 $('mSave').addEventListener('click', async () => {
   readHand();
