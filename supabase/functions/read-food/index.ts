@@ -20,6 +20,19 @@ const cors = {
 const reply = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 
+// The project's public key: the new publishable key when present, the legacy anon key otherwise.
+function publishableKey(): string {
+  try {
+    const keys = JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") ?? "{}");
+    if (keys && typeof keys.default === "string" && keys.default) return keys.default;
+  } catch {
+    // fall through to the legacy key
+  }
+  return Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+}
+
+// Deployed with verify_jwt off: the sign-in check is the bump_usage call below, which the
+// database refuses unless the request carries a valid session for an allow-listed user.
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return reply(405, { code: "method" });
@@ -28,7 +41,7 @@ Deno.serve(async (req: Request) => {
   if (!key) return reply(503, { code: "no_key" });
 
   // Who is asking? The count below fails unless they are signed in and on the allow-list.
-  const supabase = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
+  const supabase = createClient(Deno.env.get("SUPABASE_URL")!, publishableKey(), {
     global: { headers: { Authorization: req.headers.get("Authorization") ?? "" } },
   });
   const { data: used, error } = await supabase.rpc("bump_usage");
