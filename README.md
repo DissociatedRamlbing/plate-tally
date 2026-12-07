@@ -13,14 +13,20 @@ Supabase for sign-in and storage and a Supabase Edge Function that asks Claude t
 ## Setup that lives outside this repo
 
 - Supabase project **Plate Tally** (`fshrvjskhmxaacswnjax`).
-- Secret `ANTHROPIC_API_KEY` on that project (Edge Functions → Secrets).
-- Authentication → URL Configuration → Site URL set to the GitHub Pages address of this repo.
-- Table `allowed_emails`: the emails allowed to sign in.
+- Secret `ANTHROPIC_API_KEY` on that project (Edge Functions, Secrets).
+- Table `pt_users`: the name list.
 
 ## Who can use it
 
-Only emails listed in `allowed_emails`. Anyone else is refused at sign-up, and every table is
-readable and writable only by its own signed-in, allowed user.
+There is no password. A person types their name; the app works only if that name is in `pt_users`.
+A name is not a secret, so anyone who knows a listed name can open that person's log and use their
+daily readings. The name list and the data tables cannot be read directly from the site: every read
+and write goes through a database function that checks the name first, and each name is capped at
+100 readings a day.
+
+To add someone, add a row to `pt_users` with `name` in lower case and `display` as it should appear.
+The older tables `entries`, `prefs`, `usage` and `allowed_emails` are left over from email sign-in
+and are unused.
 
 ## Where numbers come from
 

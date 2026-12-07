@@ -1,0 +1,4 @@
+-- Name-list access, applied 2026-12-07. See the Supabase project for the applied statement;
+-- summary: tables pt_users, pt_entries, pt_prefs, pt_usage (row security on, no policies) and
+-- functions pt_check, pt_day, pt_history, pt_save, pt_remove, pt_prefs, pt_set_prefs (callable
+-- from the app) and pt_bump (server function only). Each function checks the name against pt_users.

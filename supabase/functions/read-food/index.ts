@@ -1,5 +1,5 @@
 // Plate Tally photo reader.
-// Takes the app's prompt and up to three photos from a signed-in, approved user,
+// Takes the app's prompt and up to three photos from a user whose name is on the name list,
 // asks Claude to read them, and returns Claude's reply. The Anthropic key lives
 // only here, as the ANTHROPIC_API_KEY secret of this Supabase project.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -20,19 +20,19 @@ const cors = {
 const reply = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 
-// The project's public key: the new publishable key when present, the legacy anon key otherwise.
-function publishableKey(): string {
+// The project's server-side key: the new secret key when present, the legacy service key otherwise.
+function secretKey(): string {
   try {
-    const keys = JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") ?? "{}");
+    const keys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}");
     if (keys && typeof keys.default === "string" && keys.default) return keys.default;
   } catch {
     // fall through to the legacy key
   }
-  return Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+  return Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 }
 
-// Deployed with verify_jwt off: the sign-in check is the bump_usage call below, which the
-// database refuses unless the request carries a valid session for an allow-listed user.
+// Deployed with verify_jwt off. The gate is pt_bump below: the database refuses it unless the
+// name is on the name list, and only this function's server-side key may call it.
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return reply(405, { code: "method" });
@@ -40,20 +40,20 @@ Deno.serve(async (req: Request) => {
   const key = Deno.env.get("ANTHROPIC_API_KEY");
   if (!key) return reply(503, { code: "no_key" });
 
-  // Who is asking? The count below fails unless they are signed in and on the allow-list.
-  const supabase = createClient(Deno.env.get("SUPABASE_URL")!, publishableKey(), {
-    global: { headers: { Authorization: req.headers.get("Authorization") ?? "" } },
-  });
-  const { data: used, error } = await supabase.rpc("bump_usage");
-  if (error) return reply(403, { code: "not_allowed" });
-  if (typeof used === "number" && used > DAILY_CAP) return reply(429, { code: "daily_cap", cap: DAILY_CAP });
-
-  let body: { prompt?: unknown; images?: unknown; search?: unknown };
+  let body: { name?: unknown; prompt?: unknown; images?: unknown; search?: unknown };
   try {
     body = await req.json();
   } catch {
     return reply(400, { code: "invalid_request" });
   }
+
+  // Who is asking? Counting the reading fails unless the name is on the list.
+  const name = typeof body.name === "string" ? body.name.slice(0, 60) : "";
+  const admin = createClient(Deno.env.get("SUPABASE_URL")!, secretKey(), { auth: { persistSession: false } });
+  const { data: used, error } = await admin.rpc("pt_bump", { p_name: name });
+  if (error) return reply(403, { code: "not_allowed" });
+  if (typeof used === "number" && used > DAILY_CAP) return reply(429, { code: "daily_cap", cap: DAILY_CAP });
+
   const prompt = typeof body.prompt === "string" ? body.prompt : "";
   if (!prompt || prompt.length > MAX_PROMPT) return reply(400, { code: "invalid_request" });
 

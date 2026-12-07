@@ -191,24 +191,14 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 
   <!-- HOME: today's totals -->
   <!-- SIGN IN -->
-  <section id="signin" class="view" aria-label="Sign in">
+  <section id="signin" class="view" aria-label="Enter your name">
     <div class="sheet">
       <h1 class="title">Plate Tally</h1>
       <div class="sub">Calories and macros from a photo.</div>
       <div class="rule thick"></div>
-      <div class="fld"><label for="siEmail">Email</label>
-        <input id="siEmail" type="email" inputmode="email" autocomplete="email" autocapitalize="off"></div>
-      <div class="fld" style="margin-top:8px"><label for="siPass">Password</label>
-        <input id="siPass" type="password" autocomplete="current-password" maxlength="72"></div>
-      <button class="primary" id="siIn" type="button" style="flex:none;margin-top:10px">Sign in</button>
-      <div class="rule mid" style="margin-top:14px"></div>
-      <div class="q-t" style="margin-top:6px">No password yet? Sign in once by email link in Safari, then set a password under Daily targets, Account.</div>
-      <button class="secondary" id="siSend" type="button" style="width:100%;flex:none">Email me a sign-in link</button>
-      <div id="siCodeWrap" hidden>
-        <div class="fld" style="margin-top:8px"><label for="siCode">Code from the email, if it shows one</label>
-          <input id="siCode" type="text" inputmode="numeric" maxlength="8" autocomplete="one-time-code"></div>
-        <button class="secondary" id="siVerify" type="button" style="width:100%;margin-top:8px">Sign in with code</button>
-      </div>
+      <div class="fld"><label for="siName">Your name</label>
+        <input id="siName" type="text" maxlength="40" autocomplete="off" autocapitalize="words"></div>
+      <button class="primary" id="siGo" type="button" style="flex:none;margin-top:10px">Continue</button>
     </div>
     <p class="note" id="siNote" role="status"></p>
   </section>
@@ -453,14 +443,10 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 <div class="fix" id="acct" role="dialog" aria-modal="true" aria-labelledby="acctTitle">
   <div class="fix-box">
     <h3 id="acctTitle">Account</h3>
-    <div class="sub" id="acctEmail"></div>
-    <div class="fld"><label for="acctPass">New password, for signing in from the Home Screen app</label>
-      <input id="acctPass" type="password" autocomplete="new-password" maxlength="72"></div>
-    <div class="q-t" id="acctStatus" role="status"></div>
+    <div class="sub" id="acctWho"></div>
     <div class="row">
-      <button class="go" id="acctSave" type="button">Save password</button>
-      <button id="acctOut" type="button">Sign out</button>
-      <button id="acctClose" type="button">Close</button>
+      <button id="acctOut" type="button">Switch user</button>
+      <button class="go" id="acctClose" type="button">Close</button>
     </div>
   </div>
 </div>
@@ -782,30 +768,18 @@ const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeo
 const ok = r => { if (r.error) throw r.error; return r.data; };
 const stamp = () => new Date().toISOString();
 
-/* ---------- storage: Supabase tables, one user's rows only (row-level security) ---------- */
+/* ---------- storage: database functions that check the user's name against the name list ---------- */
+const rpc = async (fn, args) => ok(await withTimeout(sb.rpc(fn, args), 10000));
+const rows = list => (Array.isArray(list) ? list : []).map(r => Object.assign({}, r.data, { id: r.id }));
 const store = {
-  uid: null, local: false, ready: Promise.resolve(),
-  async listDay(day) {
-    const rows = ok(await withTimeout(sb.from('entries').select('id,data').eq('day', day), 10000));
-    return rows.map(r => Object.assign({}, r.data, { id: r.id }));
-  },
-  async save(entry) {
-    ok(await withTimeout(sb.from('entries').upsert({ user_id: this.uid, id: entry.id, day: entry.day, at: entry.at, data: entry, updated_at: stamp() }), 10000));
-  },
-  async history() {
-    const rows = ok(await withTimeout(sb.from('entries').select('id,data').order('at', { ascending: false }).limit(150), 10000));
-    return rows.map(r => Object.assign({}, r.data, { id: r.id })).filter(e => e.type === 'entry');
-  },
-  async getPrefs() {
-    const row = ok(await withTimeout(sb.from('prefs').select('data').maybeSingle(), 10000));
-    return row && row.data ? row.data : {};
-  },
-  async setPrefs(prefs) {
-    ok(await withTimeout(sb.from('prefs').upsert({ user_id: this.uid, data: prefs, updated_at: stamp() }), 10000));
-  },
-  async remove(id) {
-    ok(await withTimeout(sb.from('entries').delete().eq('id', id), 10000));
-  }
+  uname: '', local: false, ready: Promise.resolve(),
+  check(name) { return rpc('pt_check', { p_name: name }); },   /* display name, or null when not on the list */
+  async listDay(day) { return rows(await rpc('pt_day', { p_name: this.uname, p_day: day })); },
+  save(entry) { return rpc('pt_save', { p_name: this.uname, p_id: entry.id, p_day: entry.day, p_at: entry.at, p_data: entry }); },
+  async history() { return rows(await rpc('pt_history', { p_name: this.uname })).filter(e => e.type === 'entry'); },
+  async getPrefs() { return (await rpc('pt_prefs', { p_name: this.uname })) || {}; },
+  setPrefs(prefs) { return rpc('pt_set_prefs', { p_name: this.uname, p_data: prefs }); },
+  remove(id) { return rpc('pt_remove', { p_name: this.uname, p_id: id }); }
 };
 
 /* ---------- photo reading: the server function holds the AI key ---------- */
@@ -830,18 +804,16 @@ const ai = {
   /* Send a prompt and photos to the server function; get Claude's reply as JSON. */
   async call(prompt, files, signal, search) {
     const images = await Promise.all(files.slice(0, this.maxImages).map(toJpeg));
-    const session = ok(await sb.auth.getSession()).session;
-    if (!session) throw { code: 'session_expired' };
     let r;
     try {
       r = await fetch(READ_URL, {
         method: 'POST', signal,
-        headers: { 'Content-Type': 'application/json', apikey: SUPABASE_KEY, Authorization: 'Bearer ' + session.access_token },
-        body: JSON.stringify({ prompt, images, search: search || 0 })
+        headers: { 'Content-Type': 'application/json', apikey: SUPABASE_KEY },
+        body: JSON.stringify({ name: store.uname, prompt, images, search: search || 0 })
       });
     } catch (e) { throw { code: e && e.name === 'AbortError' ? 'cancelled' : 'upstream_error' }; }
     const body = await r.json().catch(() => ({}));
-    if (!r.ok) throw { code: body.code || (r.status === 401 ? 'session_expired' : 'upstream_error') };
+    if (!r.ok) throw { code: body.code || 'upstream_error' };
     const out = parseLoose(body.text);
     if (out && typeof out === 'object') out._searched = !!body.searched;
     return out;
@@ -863,10 +835,9 @@ function copyFor(err) {
         : 'Too many readings at once. Wait a moment and try again.';
     case 'image_rejected': return 'That photo could not be used. Try a JPEG or PNG under 20 MB.';
     case 'refused': return 'Claude declined that photo. Try a different one.';
-    case 'session_expired': return 'Your sign-in has expired. Sign out and back in, then retry.';
     case 'no_key': return 'The photo reader has no AI key yet. Add ANTHROPIC_API_KEY to the Supabase project.';
     case 'daily_cap': return 'You have reached today\'s limit on readings. It resets at midnight UTC.';
-    case 'not_allowed': return 'This account is not approved to use the reader.';
+    case 'not_allowed': return 'This name is not on the Plate Tally list any more.';
     case 'busy': return 'The AI service is busy. Wait a moment and try again.';
     case 'invalid_json': case 'empty_completion': return 'The reading came back unclear. Try the photo again.';
     default: return 'The reading was interrupted. Try again.';
@@ -1292,10 +1263,11 @@ async function locate() {
 const refreshNear = () => { state.nearP = locate().catch(() => []); return state.nearP; };
 
 let started = false;
-function start(session) {
+function start(name, display) {
   if (started) return;
   started = true;
-  store.uid = session.user.id; state.email = session.user.email || '';
+  store.uname = name; state.email = display || name;
+  try { localStorage.setItem('platetally.name', name); } catch (e) { /* asked again next time */ }
   try { state.locOn = localStorage.getItem('platetally.loc') === 'on'; } catch (e) { /* off */ }
   renderLoc();
   if (navigator.permissions && navigator.permissions.query) {
@@ -1508,70 +1480,41 @@ $('locLine').addEventListener('click', async () => {
 ['shoot', 'fixRetake', 'fixMore', 'addLib', 'addGo', 'addOpen'].forEach(id => $(id).addEventListener('click', refreshNear));
 document.addEventListener('visibilitychange', () => { if (!document.hidden && started) refreshNear(); });
 
-/* ----- sign in and out ----- */
-const authCopy = e => {
-  const m = String(e && e.message || '').toLowerCase();
-  if (m.includes('allow-list') || m.includes('database error') || m.includes('signups not allowed')) return 'That email is not approved for Plate Tally.';
-  if (m.includes('rate') || m.includes('security purposes')) return 'Too many emails requested. Wait a minute and try again.';
-  if (m.includes('invalid login')) return 'Email or password is wrong. If you have not set a password yet, use the email link.';
-  if (m.includes('expired') || m.includes('invalid')) return 'That code did not work. Check it or request a new email.';
-  return 'Sign-in did not go through. Check your connection and try again.';
-};
-$('siSend').addEventListener('click', async () => {
-  const email = $('siEmail').value.trim().toLowerCase();
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { note('siNote', 'Enter your email address.', true); $('siEmail').focus(); return; }
-  const btn = $('siSend'); btn.disabled = true; note('siNote', 'Sending\u2026');
-  const r = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
+/* ----- who is using the app: a name checked against the name list ----- */
+async function enter(name, quiet) {
+  let display;
+  try { display = await store.check(name); }
+  catch (e) { show('signin'); note('siNote', 'Plate Tally cannot be reached right now. Check your connection and try again.', true); return; }
+  if (!display) {
+    try { localStorage.removeItem('platetally.name'); } catch (e) { /* nothing saved */ }
+    show('signin');
+    note('siNote', quiet ? '' : 'That name is not on the list. Check the spelling, or ask to be added.', !quiet);
+    return;
+  }
+  start(String(name).trim().toLowerCase(), display);
+}
+$('siGo').addEventListener('click', async () => {
+  const name = $('siName').value.trim();
+  if (name.length < 2) { note('siNote', 'Enter your name.', true); $('siName').focus(); return; }
+  const btn = $('siGo'); btn.disabled = true; note('siNote', 'Checking\u2026');
+  await enter(name, false);
   btn.disabled = false;
-  if (r.error) { note('siNote', authCopy(r.error), true); return; }
-  $('siCodeWrap').hidden = false;
-  note('siNote', 'Email sent to ' + email + '. Open the link on this device, or type the code here.');
 });
-$('siVerify').addEventListener('click', async () => {
-  const email = $('siEmail').value.trim().toLowerCase(), token = $('siCode').value.replace(/\D/g, '');
-  if (!token) { $('siCode').focus(); return; }
-  const btn = $('siVerify'); btn.disabled = true;
-  const r = await sb.auth.verifyOtp({ email, token, type: 'email' });
-  btn.disabled = false;
-  if (r.error) { note('siNote', authCopy(r.error), true); return; }
-  if (r.data && r.data.session) start(r.data.session);
-});
-$('siEmail').addEventListener('keydown', e => { if (e.key === 'Enter') $('siSend').click(); });
-$('siCode').addEventListener('keydown', e => { if (e.key === 'Enter') $('siVerify').click(); });
-$('siIn').addEventListener('click', async () => {
-  const email = $('siEmail').value.trim().toLowerCase(), password = $('siPass').value;
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { note('siNote', 'Enter your email address.', true); $('siEmail').focus(); return; }
-  if (!password) { note('siNote', 'Enter your password, or use the email link below.', true); $('siPass').focus(); return; }
-  const btn = $('siIn'); btn.disabled = true; note('siNote', 'Signing in\u2026');
-  const r = await sb.auth.signInWithPassword({ email, password });
-  btn.disabled = false;
-  if (r.error) { note('siNote', authCopy(r.error), true); return; }
-  $('siPass').value = '';
-  if (r.data && r.data.session) start(r.data.session);
-});
-$('siPass').addEventListener('keydown', e => { if (e.key === 'Enter') $('siIn').click(); });
+$('siName').addEventListener('keydown', e => { if (e.key === 'Enter') $('siGo').click(); });
 $('signOut').addEventListener('click', () => {
-  $('acctEmail').textContent = 'Signed in as ' + state.email;
-  $('acctPass').value = ''; $('acctStatus').textContent = '';
+  $('acctWho').textContent = 'Using Plate Tally as ' + state.email;
   $('acct').classList.add('on');
 });
 $('acctClose').addEventListener('click', () => $('acct').classList.remove('on'));
-$('acctSave').addEventListener('click', async () => {
-  const password = $('acctPass').value;
-  if (password.length < 8) { $('acctStatus').textContent = 'Use at least 8 characters.'; $('acctPass').focus(); return; }
-  const btn = $('acctSave'); btn.disabled = true; $('acctStatus').textContent = 'Saving\u2026';
-  const r = await sb.auth.updateUser({ password });
-  btn.disabled = false; $('acctPass').value = '';
-  $('acctStatus').textContent = r.error ? 'That did not save: ' + String(r.error.message || 'try again').slice(0, 90)
-    : 'Password saved. Use it with your email to sign in from the Home Screen app.';
-});
-$('acctOut').addEventListener('click', async () => {
-  try { await sb.auth.signOut(); } catch (e) { /* reload clears the screen either way */ }
+$('acctOut').addEventListener('click', () => {
+  try { localStorage.removeItem('platetally.name'); } catch (e) { /* reload shows the name screen either way */ }
   location.reload();
 });
-sb.auth.onAuthStateChange((event, session) => { if (session && (event === 'SIGNED_IN' || event === 'INITIAL_SESSION')) start(session); });
-sb.auth.getSession().then(r => { if (r.data && r.data.session) start(r.data.session); else if (!started) show('signin'); })
-  .catch(() => { if (!started) show('signin'); });
+(() => {
+  let saved = '';
+  try { saved = localStorage.getItem('platetally.name') || ''; } catch (e) { /* none */ }
+  if (saved) enter(saved, true); else show('signin');
+})();
 })();
 </script>
 </body>
