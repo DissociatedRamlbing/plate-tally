@@ -291,6 +291,7 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
         </div>
         <div class="q">
           <div class="q-t" id="amtTitle">How much did you eat?</div>
+          <div class="q-t" id="servLine" hidden></div>
           <div class="amount">
             <div class="chips" id="fracChips" role="group" aria-labelledby="amtTitle"></div>
             <div class="step" role="group" aria-label="How many">
@@ -528,6 +529,9 @@ function normalize(raw) {
     source,
     basis: String(raw.basis || 'what is shown').slice(0, 60),
     base, low, high, questions, fraction, count: 1,
+    serving: raw.serving_size ? String(raw.serving_size).slice(0, 48) : '',
+    servings: Math.max(0, num(raw.servings_per_package)),
+    basisServings: Math.max(0, num(raw.basis_servings)),
     usual: Math.max(0, Math.round(num(raw.usual))),
     dish: Math.max(0, Math.round(num(raw.dish))),
     scale: raw.scale === 'dish' || raw.scale === 'hand' ? raw.scale : 'none',
@@ -726,7 +730,7 @@ function buildPrompt(hint, now, hasPhoto, known) {
       + '. Decide whether what they ate most likely came from one of these places (wrapper, logo, cup, tray, tableware, kind of dish) or was packaged or made at home. If you can search the web and the food is not plainly packaged or home-made, look this item up at every listed place, one search per place (its menu and official nutrition), before you decide; then choose the place whose menu fits what is in the photo best. If it came from one, set "place" to that name exactly as listed. When that place publishes nutrition, use source "brand" with the published numbers for that exact item and size. If nothing is published, use the place and its menu to sharpen an "estimate". If the food did not come from any of them, set "place" to null and ignore the list.' : '',
     '',
     'Pick the best source and say which one you used:',
-    '- "label": a nutrition panel is readable. Use its numbers exactly. If the whole package amount can be worked out, report the WHOLE package and set basis like "the whole package (3 servings)". Otherwise report one serving and set basis like "1 serving (28 g)".',
+    '- "label": a nutrition panel is readable. Use its numbers exactly. If the whole package amount can be worked out, report the WHOLE package and set basis like "the whole package (3 servings)". Otherwise report one serving and set basis like "1 serving (28 g)". Also give "serving_size" as the label prints it (for example "28 g (about 15 chips)"), "servings_per_package" as a number, and "basis_servings" as how many servings your basis covers (3 for a whole 3-serving package, 1 for one serving). Use null for any the label does not show.',
     '- "brand": a recognizable chain or brand item (wrapper, logo, packaging) with no readable panel. Use the published nutrition for the standard item as you know it. basis names the item, like "1 cheeseburger".',
     '- "estimate": anything else. Estimate the portion shown, using anything in the photo for scale (hand, finger, fork, plate, glass). For restaurant food, lean toward the higher side. basis is like "the plate shown" or "the glass shown".',
     '',
@@ -741,7 +745,7 @@ function buildPrompt(hint, now, hasPhoto, known) {
     hasPhoto ? scaleLines(known && known.hand, known && known.dishes).join('\n') : '',
     '',
     'Reply with only one JSON object in this shape:',
-    '{"name":"Grilled chicken salad","source":"estimate","basis":"the bowl shown","kcal":410,"protein_g":38,"carbs_g":14,"fiber_g":5,"fiber_soluble_g":1.5,"fiber_insoluble_g":3.5,"fat_g":22,"alcohol_g":0,"saturated_fat_g":4,"added_sugar_g":2,"low_kcal":340,"high_kcal":520,"default_fraction":1,"usual":null,"place":null,"dish":null,"scale":"none","questions":[{"prompt":"Dressing?","default":1,"options":[{"label":"None","mult":1,"add":{"kcal":-120,"protein_g":0,"carbs_g":-2,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":-13,"alcohol_g":0}},{"label":"Vinaigrette","mult":1,"add":{"kcal":0,"protein_g":0,"carbs_g":0,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":0,"alcohol_g":0}},{"label":"Ranch","mult":1,"add":{"kcal":60,"protein_g":0,"carbs_g":1,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":7,"alcohol_g":0}}]}]}'
+    '{"name":"Grilled chicken salad","source":"estimate","basis":"the bowl shown","kcal":410,"protein_g":38,"carbs_g":14,"fiber_g":5,"fiber_soluble_g":1.5,"fiber_insoluble_g":3.5,"fat_g":22,"alcohol_g":0,"saturated_fat_g":4,"added_sugar_g":2,"low_kcal":340,"high_kcal":520,"default_fraction":1,"serving_size":null,"servings_per_package":null,"basis_servings":null,"usual":null,"place":null,"dish":null,"scale":"none","questions":[{"prompt":"Dressing?","default":1,"options":[{"label":"None","mult":1,"add":{"kcal":-120,"protein_g":0,"carbs_g":-2,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":-13,"alcohol_g":0}},{"label":"Vinaigrette","mult":1,"add":{"kcal":0,"protein_g":0,"carbs_g":0,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":0,"alcohol_g":0}},{"label":"Ranch","mult":1,"add":{"kcal":60,"protein_g":0,"carbs_g":1,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":7,"alcohol_g":0}}]}]}'
   ].filter(l => l !== '').join('\n');
 }
 
@@ -1022,6 +1026,13 @@ function renderResult() {
     ub.append(chip('This reading \u00B7 ' + whole(compute(alt.fresh).kcal), d === alt.fresh, pick('fresh')));
   }
   $('amtTitle').textContent = 'How much of ' + d.basis + '?';
+  const sl = $('servLine'), t1 = x => String(Math.round(x * 10) / 10);
+  sl.hidden = !d.serving;
+  if (d.serving) {
+    sl.textContent = 'Serving size: ' + d.serving
+      + (d.servings > 0 ? ' \u00B7 ' + t1(d.servings) + (d.servings === 1 ? ' serving' : ' servings') + ' in the package' : '')
+      + (d.basisServings > 0 ? ' \u00B7 you ate ' + t1(d.basisServings * d.fraction * d.count) + (d.basisServings * d.fraction * d.count === 1 ? ' serving' : ' servings') : '');
+  }
   const fr = $('fracChips'); fr.textContent = '';
   FRACS.forEach(([val, label]) => fr.append(chip(label, d.fraction === val, () => { d.fraction = val; renderResult(); })));
   $('cnt').textContent = '\u00D7' + d.count;
@@ -1044,7 +1055,7 @@ async function confirmDraft() {
   const entry = {
     id: 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
     type: 'entry', day: state.day, meal: d.meal, at: Date.now(), place: d.place || '', scale: d.scale || 'none', dish: d.dishName || '',
-    name: d.name, source: d.source, basis: d.basis, fraction: d.fraction, count: d.count,
+    name: d.name, source: d.source, basis: d.basis, fraction: d.fraction, count: d.count, serving: d.serving || '',
     kcal: r1(v.kcal), p: r1(v.p), c: r1(v.c), fib: r1(v.fib), fs: r1(v.fs), fi: r1(v.fi), f: r1(v.f), alc: r1(v.alc), sf: r1(v.sf), as: r1(v.as), low: r1(v.low), high: r1(v.high)
   };
   const btn = $('confirm'); btn.disabled = true;
