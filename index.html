@@ -184,6 +184,7 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 
 @media (max-width:380px){
   .chip{padding:0 8px;font-size:13.5px}.chips{gap:5px}.step button{width:30px}.step output{min-width:30px}
+  .macros dt{font-size:11px;letter-spacing:-.01em}.macros div{padding-left:5px}
 }
 @media (max-height:600px){
   .view{gap:7px}
@@ -228,7 +229,7 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
       <div class="rule mid"></div>
       <dl class="macros">
         <div><dt>Protein</dt><dd><span id="totP">0</span><small>g</small><span class="tg" id="tgP"></span></dd></div>
-        <div><dt>Carbs</dt><dd><span id="totC">0</span><small>g</small><span class="tg" id="tgC"></span></dd></div>
+        <div><dt>Net carbs</dt><dd><span id="totC">0</span><small>g</small><span class="tg" id="tgC"></span></dd></div>
         <div><dt>Fiber <span id="totFib">0</span>g</dt><dd class="split"><span><b id="totFs">0</b><small>g sol</small></span><span><b id="totFi">0</b><small>g insol</small></span></dd></div>
         <div><dt>Fat</dt><dd><span id="totF">0</span><small>g</small><span class="tg" id="tgF"></span></dd></div>
         <div><dt>Alcohol</dt><dd><span id="totA">0</span><small>g</small></dd></div>
@@ -278,7 +279,7 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
       <div class="rule mid"></div>
       <dl class="macros">
         <div><dt>Protein</dt><dd><span id="rP">0</span><small>g</small></dd></div>
-        <div><dt>Carbs</dt><dd><span id="rC">0</span><small>g</small></dd></div>
+        <div><dt>Net carbs</dt><dd><span id="rC">0</span><small>g</small></dd></div>
         <div><dt>Fiber <span id="rFib">0</span>g</dt><dd class="split"><span><b id="rFs">0</b><small>g sol</small></span><span><b id="rFi">0</b><small>g insol</small></span></dd></div>
         <div><dt>Fat</dt><dd><span id="rF">0</span><small>g</small></dd></div>
         <div><dt>Alcohol</dt><dd><span id="rA">0</span><small>g</small></dd></div>
@@ -517,6 +518,8 @@ const SOURCES = { label: 'Read from label', brand: 'Known brand item', estimate:
 const MODEL_SOURCES = ['label', 'brand', 'estimate'];
 
 const num = v => { const x = Number(v); return Number.isFinite(x) ? x : 0; };
+/* net carbs: total carbohydrate minus fiber, never below zero */
+const netCarbs = o => Math.max(0, num(o && o.c) - num(o && o.fib));
 const pad = x => String(x).padStart(2, '0');
 const dayKey = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
 const keyToDate = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d, 12); };
@@ -591,6 +594,7 @@ function compute(d) {
   KEYS.forEach(k => { out[k] = Math.max(0, (d.base[k] * mult + add[k]) * share); });
   out.low = Math.max(0, (d.low * mult + add.kcal) * share);
   out.high = Math.max(0, (d.high * mult + add.kcal) * share);
+  out.nc = netCarbs(out);
   return out;
 }
 
@@ -650,7 +654,7 @@ function calcTargets(p) {
 /* name, kcal per gram (null when it is not one number), note */
 const MACROS = {
   p: ['Protein', 4, ''],
-  c: ['Carbs', 4, 'Total carbohydrate, fiber included.'],
+  c: ['Net carbs', 4, 'Total carbs minus fiber.'],
   fib: ['Fiber', null, 'About 2 kcal per g for soluble fiber, 0 for insoluble.'],
   f: ['Fat', 9, ''],
   alc: ['Alcohol', 7, ''],
@@ -661,8 +665,9 @@ const MACROS = {
 /* Which foods a macro came from, by meal. Snacks appear only when something was logged there. */
 function macroBreakdown(entries, key) {
   return MEALS.map(([id, label]) => {
-    const items = entries.filter(e => e.meal === id && num(e[key]) >= 0.05)
-      .map(e => ({ name: String(e.name || 'Food'), g: num(e[key]), fs: num(e.fs), fi: num(e.fi) }))
+    const grams = e => (key === 'c' ? netCarbs(e) : num(e[key]));
+    const items = entries.filter(e => e.meal === id && grams(e) >= 0.05)
+      .map(e => ({ name: String(e.name || 'Food'), g: grams(e), fs: num(e.fs), fi: num(e.fi) }))
       .sort((a, b) => b.g - a.g);
     return { id, label, items, total: items.reduce((s, x) => s + x.g, 0),
       logged: entries.some(e => e.meal === id) };
@@ -738,6 +743,7 @@ function parseLoose(text) {
 function totals(entries) {
   const t = { kcal: 0, p: 0, c: 0, fib: 0, fs: 0, fi: 0, f: 0, alc: 0, sf: 0, as: 0 };
   entries.forEach(e => KEYS.forEach(k => { t[k] += num(e[k]); }));
+  t.nc = entries.reduce((s, e) => s + netCarbs(e), 0);
   return t;
 }
 
@@ -788,7 +794,7 @@ function buildPrompt(hint, now, hasPhoto, known) {
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = { normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, calcTargets, macroBreakdown, MACROS, nearest, parseLoose, metersBetween, scaleLines };
+  module.exports = { normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, calcTargets, macroBreakdown, MACROS, netCarbs, nearest, parseLoose, metersBetween, scaleLines };
   return;
 }
 
@@ -906,7 +912,7 @@ function dayWords(k) {
 function renderHome() {
   const t = totals(state.entries);
   $('totKcal').textContent = whole(t.kcal);
-  $('totP').textContent = whole(t.p); $('totC').textContent = whole(t.c);
+  $('totP').textContent = whole(t.p); $('totC').textContent = whole(t.nc);
   $('totF').textContent = whole(t.f); $('totA').textContent = whole(t.alc);
   $('totFib').textContent = whole(t.fib); $('totFs').textContent = whole(t.fs); $('totFi').textContent = whole(t.fi);
   $('totSf').textContent = whole(t.sf); $('totAs').textContent = whole(t.as);
@@ -1034,7 +1040,7 @@ function renderResult() {
   const pill = $('rSource'); pill.textContent = SOURCES[d.source]; pill.classList.toggle('est', d.source === 'estimate' || d.source === 'text');
   if (d.place && (d.source === 'brand' || d.source === 'menu' || d.source === 'estimate')) pill.textContent += ' \u00B7 ' + d.place.slice(0, 22);
   $('rKcal').textContent = whole(v.kcal);
-  $('rP').textContent = whole(v.p); $('rC').textContent = whole(v.c);
+  $('rP').textContent = whole(v.p); $('rC').textContent = whole(v.nc);
   $('rF').textContent = whole(v.f); $('rA').textContent = whole(v.alc);
   $('rFib').textContent = whole(v.fib); $('rFs').textContent = whole(v.fs); $('rFi').textContent = whole(v.fi);
   $('rSf').textContent = whole(v.sf); $('rAs').textContent = whole(v.as);
@@ -1130,7 +1136,7 @@ function renderMeal() {
     const li = document.createElement('li');
     const n = document.createElement('span'); n.className = 'i-n'; n.textContent = e.name;
     const s = document.createElement('span'); s.className = 'i-s';
-    s.textContent = (SOURCES[e.source] || '') + ' \u00B7 P ' + whole(e.p) + ' C ' + whole(e.c) + ' Fiber ' + whole(e.fib) + ' F ' + whole(e.f)
+    s.textContent = (SOURCES[e.source] || '') + ' \u00B7 P ' + whole(e.p) + ' Net C ' + whole(netCarbs(e)) + ' Fiber ' + whole(e.fib) + ' F ' + whole(e.f)
       + (num(e.alc) >= 0.5 ? ' Alc ' + whole(e.alc) : '');
     n.append(s);
     const k = document.createElement('span'); k.className = 'i-k'; k.textContent = whole(e.kcal);
@@ -1209,7 +1215,7 @@ function openTargets() {
 function openMacro(key) {
   const meta = MACROS[key]; if (!meta) return;
   const g1 = x => String(Math.round(x * 10) / 10);
-  const total = totals(state.entries)[key];
+  const total = key === 'c' ? totals(state.entries).nc : totals(state.entries)[key];
   $('macroTitle').textContent = meta[0] + ' \u00B7 ' + g1(total) + ' g ' + dayWords(state.day)[0].toLowerCase();
   let sub = meta[1] == null ? meta[2]
     : meta[1] + ' kcal per g \u00B7 ' + g1(total) + ' g = ' + whole(total * meta[1]) + ' kcal' + (meta[2] ? ' \u00B7 ' + meta[2] : '');
