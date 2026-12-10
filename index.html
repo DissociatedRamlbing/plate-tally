@@ -90,7 +90,9 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 .note{font-size:13px;color:var(--muted);min-height:18px;margin:0;text-align:center}
 .note.bad{color:var(--warn);font-weight:600}
 
-.dock{display:flex;gap:10px;flex:none}
+.dock{display:flex;gap:8px;flex:none}
+.dock .secondary{padding:0 11px}
+label.secondary{display:flex;align-items:center;justify-content:center;cursor:pointer;white-space:nowrap}
 .primary{flex:1;display:flex;align-items:center;justify-content:center;height:54px;background:var(--accent);
   color:var(--on-accent);border:0;font-family:var(--display);font-stretch:85%;font-weight:800;font-size:19px;
   letter-spacing:.01em;cursor:pointer}
@@ -189,6 +191,7 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 
 @media (max-width:380px){
   .chip{padding:0 8px;font-size:13.5px}.chips{gap:5px}.step button{width:30px}.step output{min-width:30px}
+  .dock{gap:6px}.dock .secondary{padding:0 8px;font-size:15px}.dock .primary{font-size:17px}
   .macros dt{font-size:11px;letter-spacing:-.01em}.macros div{padding-left:5px}
 }
 @media (max-height:600px){
@@ -251,7 +254,8 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
     <button class="goal" id="measureLine" type="button" style="align-self:center">Set up my hand and dishes &#8250;</button>
     <div class="dock">
       <button class="secondary" id="addOpen" type="button">Add by name</button>
-      <label class="primary" id="shoot" for="pick" role="button" tabindex="0">Photograph food</label>
+      <label class="secondary" id="libShoot" for="pickLib" role="button" tabindex="0">Add photo</label>
+      <label class="primary" id="shoot" for="pick" role="button" tabindex="0">Take photo</label>
       <input class="vh" id="pick" type="file" accept="image/*" capture="environment">
       <input class="vh" id="pickMore" type="file" accept="image/*" capture="environment">
       <input class="vh" id="pickLib" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple>
@@ -501,7 +505,6 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
     <input id="desc" type="text" maxlength="120" placeholder="What was it? e.g. 2 slices pepperoni pizza" autocomplete="off">
     <div class="row">
       <button class="go" id="addGo" type="button">Estimate it</button>
-      <label for="pickLib" id="addLib" role="button" tabindex="0">Use a saved photo</label>
       <button id="addClose" type="button">Cancel</button>
     </div>
   </div>
@@ -995,7 +998,7 @@ async function startReading(files, hint) {
   ctl = new AbortController();
   try {
     /* where the user is right now; an edit of an old item never uses it */
-    const near = state.editing ? [] : await withTimeout(state.nearP, 7000).catch(() => []);
+    const near = state.editing || (state.fromLib && files.length) ? [] : await withTimeout(state.nearP, 7000).catch(() => []);
     $('busyNote').textContent = near.length ? 'Checking ' + near.length + (near.length === 1 ? ' restaurant' : ' restaurants') + ' nearby. This can take a minute or two.'
       : 'Usually 10 to 60 seconds.';
     const dishes = state.dishes.filter(x => x && x.name && num(x.diam) > 0).slice(0, 8);
@@ -1339,7 +1342,7 @@ const labelKey = (el, input) => el.addEventListener('keydown', e => {
   if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $(input).click(); }
 });
 labelKey($('shoot'), 'pick'); labelKey($('fixRetake'), 'pick');
-labelKey($('fixMore'), 'pickMore'); labelKey($('addLib'), 'pickLib');
+labelKey($('fixMore'), 'pickMore'); labelKey($('libShoot'), 'pickLib');
 
 const closeSheets = () => { ['fix', 'add', 'macro', 'dish', 'acct'].forEach(id => $(id).classList.remove('on')); };
 const picked = (id, max, then) => $(id).addEventListener('change', e => {
@@ -1348,8 +1351,9 @@ const picked = (id, max, then) => $(id).addEventListener('change', e => {
   closeSheets();
   if (files.length) then(files);
 });
-picked('pick', 1, files => { state.editing = null; startReading(files, ''); });
-picked('pickLib', 3, files => { state.editing = null; startReading(files, ''); });
+picked('pick', 1, files => { state.editing = null; state.fromLib = false; startReading(files, ''); });
+/* a photo from the library was taken some other time and place: no location lookup for it */
+picked('pickLib', 3, files => { state.editing = null; state.fromLib = true; startReading(files, ''); });
 picked('pickMore', 1, files => startReading(state.files.concat(files).slice(0, 3), state.hint));
 
 async function openAdd() {
@@ -1379,7 +1383,7 @@ $('addClose').addEventListener('click', closeSheets);
 $('addGo').addEventListener('click', () => {
   const text = $('desc').value.trim();
   if (!text) { $('desc').focus(); return; }
-  closeSheets(); state.editing = null;
+  closeSheets(); state.editing = null; state.fromLib = false;
   startReading([], text);
 });
 $('desc').addEventListener('keydown', e => { if (e.key === 'Enter') $('addGo').click(); });
@@ -1535,7 +1539,7 @@ $('locLine').addEventListener('click', async () => {
   }
 });
 /* start the check the moment a photo or description is begun, so it is ready when the reading starts */
-['shoot', 'fixRetake', 'fixMore', 'addLib', 'addGo', 'addOpen'].forEach(id => $(id).addEventListener('click', refreshNear));
+['shoot', 'fixRetake', 'fixMore', 'addGo', 'addOpen'].forEach(id => $(id).addEventListener('click', refreshNear));
 document.addEventListener('visibilitychange', () => { if (!document.hidden && started) refreshNear(); });
 
 /* ----- who is using the app: a name checked against the name list ----- */
