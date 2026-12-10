@@ -184,10 +184,6 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
 .m-row span:last-child,.m-sec span:last-child{flex:none;font-variant-numeric:tabular-nums;font-weight:600}
 .m-none{color:var(--muted);font-size:13px;padding:5px 0}
 #home .macros > div,#home .limits > span{cursor:pointer}
-.u-row{display:flex;justify-content:space-between;align-items:baseline;gap:10px;width:100%;min-height:40px;padding:8px 0;
-  background:transparent;border:0;border-bottom:1px solid var(--line);text-align:left;font-size:14.5px}
-.u-row span:first-child{min-width:0;overflow-wrap:anywhere;font-weight:600}
-.u-row span:last-child{flex:none;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
 
 @media (max-width:380px){
   .chip{padding:0 8px;font-size:13.5px}.chips{gap:5px}.step button{width:30px}.step output{min-width:30px}
@@ -449,6 +445,7 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
       <label for="pick" id="fixRetake" role="button" tabindex="0">Take a new photo</label>
       <label for="pickMore" id="fixMore" role="button" tabindex="0">Add a second photo</label>
       <button id="fixDrop" type="button">Discard</button>
+      <button id="fixManual" type="button">Enter numbers myself</button>
       <button id="fixClose" type="button">Keep as is</button>
     </div>
   </div>
@@ -494,17 +491,43 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
   </div>
 </div>
 
+<div class="fix" id="manual" role="dialog" aria-modal="true" aria-labelledby="manTitle">
+  <div class="fix-box mbox">
+    <h3 id="manTitle">Enter it yourself</h3>
+    <div class="grow">
+      <div class="form">
+        <div class="fld s6"><label for="mName">Food name</label><input id="mName" type="text" maxlength="70" autocomplete="off"></div>
+        <div class="fld s6"><label for="mPortion">Portion (optional)</label><input id="mPortion" type="text" maxlength="60" placeholder="e.g. 1 cup, 2 slices" autocomplete="off"></div>
+        <div class="fld s2"><label for="mKcal">Calories</label><input id="mKcal" type="text" inputmode="decimal" maxlength="7" autocomplete="off"></div>
+        <div class="fld s2"><label for="mP">Protein g</label><input id="mP" type="text" inputmode="decimal" maxlength="6" autocomplete="off"></div>
+        <div class="fld s2"><label for="mF">Fat g</label><input id="mF" type="text" inputmode="decimal" maxlength="6" autocomplete="off"></div>
+        <div class="fld s2"><label for="mC">Total carbs g</label><input id="mC" type="text" inputmode="decimal" maxlength="6" autocomplete="off"></div>
+        <div class="fld s2"><label for="mFib">Fiber g</label><input id="mFib" type="text" inputmode="decimal" maxlength="6" autocomplete="off"></div>
+        <div class="fld s2"><label for="mAlc">Alcohol g</label><input id="mAlc" type="text" inputmode="decimal" maxlength="6" autocomplete="off"></div>
+        <div class="fld s3"><label for="mSf">Saturated fat g</label><input id="mSf" type="text" inputmode="decimal" maxlength="6" autocomplete="off"></div>
+        <div class="fld s3"><label for="mAs">Added sugar g</label><input id="mAs" type="text" inputmode="decimal" maxlength="6" autocomplete="off"></div>
+      </div>
+    </div>
+    <div class="q-t" id="manStatus" role="status"></div>
+    <div class="row">
+      <button class="go" id="manGo" type="button">Continue</button>
+      <button id="manClose" type="button">Cancel</button>
+    </div>
+  </div>
+</div>
+
 <div class="fix" id="add" role="dialog" aria-modal="true" aria-labelledby="addTitle">
   <div class="fix-box mbox">
     <h3 id="addTitle">Add without a photo</h3>
     <div id="recentWrap" class="grow" hidden>
       <div class="q-t" id="usualsT">Your usual foods, most often first</div>
-      <div id="recents" role="list" aria-labelledby="usualsT"></div>
+      <div class="chips" id="recents" role="group" aria-labelledby="usualsT"></div>
     </div>
     <label class="vh" for="desc">What it was</label>
     <input id="desc" type="text" maxlength="120" placeholder="What was it? e.g. 2 slices pepperoni pizza" autocomplete="off">
     <div class="row">
       <button class="go" id="addGo" type="button">Estimate it</button>
+      <button id="addManual" type="button">Enter numbers myself</button>
       <button id="addClose" type="button">Cancel</button>
     </div>
   </div>
@@ -522,7 +545,7 @@ const ACTIVITY = [[1.2, 'Sedentary'], [1.375, 'Light'], [1.55, 'Moderate'], [1.7
 const MEALS = [['breakfast', 'Breakfast'], ['lunch', 'Lunch'], ['dinner', 'Dinner'], ['snacks', 'Snacks']];
 const FRACS = [[0.25, '\u00BC'], [1 / 3, '\u2153'], [0.5, '\u00BD'], [2 / 3, '\u2154'], [1, 'All']];
 const SOURCES = { label: 'Read from label', brand: 'Known brand item', estimate: 'Estimated from photo',
-  text: 'Estimated from description', repeat: 'Same as last time', menu: 'Restaurant menu lookup' };
+  text: 'Estimated from description', repeat: 'Same as last time', manual: 'Entered by hand', menu: 'Restaurant menu lookup' };
 const MODEL_SOURCES = ['label', 'brand', 'estimate'];
 
 const num = v => { const x = Number(v); return Number.isFinite(x) ? x : 0; };
@@ -748,6 +771,27 @@ function parseLoose(text) {
   throw { code: 'invalid_json' };
 }
 
+/* A food typed in by hand. Blank numbers count as 0; blank calories are worked out from the macros
+   (4 protein, 4 net carbs, 9 fat, 7 alcohol). Returns { error } or { draft }. prev is the food being
+   replaced, used to keep its soluble/insoluble fiber proportions. */
+function manualDraft(f, meal, prev) {
+  const n = k => { const v = parseFloat(String(f[k] == null ? '' : f[k]).replace(',', '.')); return Number.isFinite(v) && v > 0 ? v : 0; };
+  const name = String(f.name || '').trim().slice(0, 70);
+  if (!name) return { error: 'Enter the food name.', field: 'name' };
+  const base = { kcal: n('kcal'), p: n('p'), c: n('c'), fib: n('fib'), fs: 0, fi: 0, f: n('f'), alc: n('alc'), sf: n('sf'), as: n('as') };
+  if (base.fib > base.c) return { error: 'Fiber cannot be more than total carbs.', field: 'fib' };
+  if (base.sf > base.f) return { error: 'Saturated fat cannot be more than fat.', field: 'sf' };
+  if (base.as > base.c) return { error: 'Added sugar cannot be more than total carbs.', field: 'as' };
+  const fromMacros = 4 * base.p + 4 * (base.c - base.fib) + 9 * base.f + 7 * base.alc;
+  let worked = false;
+  if (!(base.kcal > 0)) { base.kcal = fromMacros; worked = fromMacros > 0; }
+  if (!(base.kcal > 0)) return { error: 'Enter calories, or at least one of protein, carbs, fat or alcohol.', field: 'kcal' };
+  if (prev && num(prev.fib) > 0 && base.fib > 0) { base.fs = base.fib * num(prev.fs) / num(prev.fib); base.fi = base.fib * num(prev.fi) / num(prev.fib); }
+  const portion = String(f.portion || '').trim().slice(0, 60);
+  return { worked, draft: { name, source: 'manual', basis: portion || 'the amount entered', basisTyped: !!portion,
+    base, low: base.kcal, high: base.kcal, questions: [], fraction: 1, count: 1, meal } };
+}
+
 function totals(entries) {
   const t = { kcal: 0, p: 0, c: 0, fib: 0, fs: 0, fi: 0, f: 0, alc: 0, sf: 0, as: 0 };
   entries.forEach(e => KEYS.forEach(k => { t[k] += num(e[k]); }));
@@ -802,7 +846,7 @@ function buildPrompt(hint, now, hasPhoto, known) {
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = { normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, calcTargets, macroBreakdown, MACROS, netCarbs, nearest, parseLoose, metersBetween, scaleLines };
+  module.exports = { normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, calcTargets, macroBreakdown, MACROS, netCarbs, manualDraft, nearest, parseLoose, metersBetween, scaleLines };
   return;
 }
 
@@ -1098,6 +1142,7 @@ async function confirmDraft() {
   const btn = $('confirm'); btn.disabled = true;
   const old = state.editing ? state.entries.find(x => x.id === state.editing) : null;
   if (old) {
+    if (d.basisTyped) old.basis = d.basis;
     const upd = Object.assign({}, old, { meal: d.meal, name: d.name, source: d.source,
       kcal: entry.kcal, p: entry.p, c: entry.c, fib: entry.fib, fs: entry.fs, fi: entry.fi, f: entry.f, alc: entry.alc, sf: entry.sf, as: entry.as, low: entry.low, high: entry.high });
     try {
@@ -1363,23 +1408,50 @@ async function openAdd() {
   await state.known;
   const list = usuals(state.history, 40);   /* most often logged first */
   const box = $('recents'); box.textContent = '';
-  list.forEach(u => {
-    const row = document.createElement('button'); row.type = 'button'; row.className = 'u-row'; row.setAttribute('role', 'listitem');
-    const n = document.createElement('span'); n.textContent = String(u.last.name);
-    const v = document.createElement('span'); v.textContent = '\u00D7' + u.n + ' \u00B7 ' + whole(u.last.kcal);
-    row.append(n, v);
-    row.addEventListener('click', () => {
-      closeSheets(); freeUrls(); state.files = []; state.alt = null; state.editing = null;
-      state.draft = draftFrom(u.last, nowMeal());
-      renderResult(); note('resNote', ''); show('result');
-    });
-    box.append(row);
-  });
+  list.forEach(u => box.append(chip(String(u.last.name).slice(0, 26), false, () => {
+    closeSheets(); freeUrls(); state.files = []; state.alt = null; state.editing = null;
+    state.draft = draftFrom(u.last, nowMeal());
+    renderResult(); note('resNote', ''); show('result');
+  })));
   $('recentWrap').hidden = !list.length;
   $('recentWrap').scrollTop = 0;
 }
 $('addOpen').addEventListener('click', openAdd);
 $('addClose').addEventListener('click', closeSheets);
+
+/* ----- typing a food in by hand, new or as a correction ----- */
+const MAN = [['mKcal', 'kcal'], ['mP', 'p'], ['mF', 'f'], ['mC', 'c'], ['mFib', 'fib'], ['mAlc', 'alc'], ['mSf', 'sf'], ['mAs', 'as']];
+function openManual(from) {
+  const d = from === 'fix' ? state.draft : null, v = d ? compute(d) : null;
+  const t1 = x => (x > 0 ? String(Math.round(x * 10) / 10) : '');
+  $('mName').value = d ? d.name : $('desc').value.trim();
+  $('mPortion').value = d && d.basisTyped ? d.basis : '';
+  MAN.forEach(([id, k]) => { $(id).value = v ? t1(v[k]) : ''; });
+  $('manStatus').textContent = d ? 'These are the numbers for the amount now selected.' : 'Leave calories blank to work them out from the macros.';
+  state.manualFrom = from;
+  closeSheets();
+  $('manual').classList.add('on');
+}
+$('addManual').addEventListener('click', () => openManual('add'));
+$('fixManual').addEventListener('click', () => openManual('fix'));
+$('manClose').addEventListener('click', () => $('manual').classList.remove('on'));
+$('manGo').addEventListener('click', () => {
+  const fix = state.manualFrom === 'fix' && state.draft;
+  const f = { name: $('mName').value, portion: $('mPortion').value };
+  MAN.forEach(([id, k]) => { f[k] = $(id).value; });
+  const out = manualDraft(f, fix ? state.draft.meal : nowMeal(), fix ? compute(state.draft) : null);
+  if (out.error) {
+    $('manStatus').textContent = out.error;
+    const id = out.field === 'name' ? 'mName' : (MAN.find(m => m[1] === out.field) || ['mKcal'])[0];
+    $(id).focus(); return;
+  }
+  if (!fix) { state.editing = null; freeUrls(); state.files = []; }
+  state.alt = null; state.draft = out.draft;
+  $('manual').classList.remove('on');
+  renderResult();
+  note('resNote', out.worked ? 'Calories worked out from the macros you entered.' : '');
+  show('result');
+});
 $('addGo').addEventListener('click', () => {
   const text = $('desc').value.trim();
   if (!text) { $('desc').focus(); return; }
