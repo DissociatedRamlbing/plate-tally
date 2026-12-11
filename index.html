@@ -184,9 +184,9 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
 .m-row span:last-child,.m-sec span:last-child{flex:none;font-variant-numeric:tabular-nums;font-weight:600}
 .m-none{color:var(--muted);font-size:13px;padding:5px 0}
 #home .macros > div,#home .limits > span{cursor:pointer}
-.chip.two{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:1px;min-height:44px;
-  padding:4px 10px;text-align:left}
-.chip.two small{font-size:11.5px;font-weight:500;color:var(--muted)}
+#rEdit{font:inherit;font-size:13px;font-weight:600;font-stretch:100%;background:none;border:0;padding:6px 0 6px 8px;
+  color:var(--muted);text-decoration:underline;cursor:pointer}
+#result .cal,#result .macros,#result .limits{cursor:pointer}
 
 @media (max-width:380px){
   .chip{padding:0 8px;font-size:13.5px}.chips{gap:5px}.step button{width:30px}.step output{min-width:30px}
@@ -282,7 +282,7 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
         </div>
       </div>
       <div class="rule thick"></div>
-      <div class="cal"><span class="cal-k">Calories</span><span class="cal-v" id="rKcal">0</span></div>
+      <div class="cal"><span class="cal-k">Calories<button id="rEdit" type="button">Edit numbers</button></span><span class="cal-v" id="rKcal">0</span></div>
       <div class="range" id="rRange"></div>
       <div class="rule mid"></div>
       <dl class="macros">
@@ -710,7 +710,8 @@ function draftFrom(e, meal, ref) {
   return {
     name: e.name, source: 'repeat', basis: sp ? s.basis : 'your usual amount',
     base, low: base.kcal, high: base.kcal, questions: [],
-    fraction: sp ? sp.fraction : 1, count: sp ? sp.count : 1, meal
+    fraction: sp ? sp.fraction : 1, count: sp ? sp.count : 1, meal,
+    last: sp ? servingText(s) : ''   /* shown on the check screen as the serving used last time */
   };
 }
 
@@ -1172,7 +1173,8 @@ function renderResult() {
   }
   $('amtTitle').textContent = 'How much of ' + d.basis + '?';
   const sl = $('servLine'), t1 = x => String(Math.round(x * 10) / 10);
-  sl.hidden = !d.serving;
+  sl.hidden = !d.serving && !d.last;
+  if (!d.serving && d.last) sl.textContent = 'Last time: ' + d.last;
   if (d.serving) {
     sl.textContent = 'Serving size: ' + d.serving
       + (d.servings > 0 ? ' \u00B7 ' + t1(d.servings) + (d.servings === 1 ? ' serving' : ' servings') + ' in the package' : '')
@@ -1482,11 +1484,7 @@ async function openAdd() {
       state.draft = draftFrom(pick.e, nowMeal(), pick.ref);
       renderResult(); note('resNote', ''); show('result');
     });
-    /* name, with the serving those numbers stand for underneath */
-    const n = document.createElement('span'); n.textContent = String(u.last.name).slice(0, 26);
-    b.append(n);
-    const sv = servingText(servingOf(pick.e, pick.ref));
-    if (sv) { const s = document.createElement('small'); s.textContent = sv; b.append(s); b.classList.add('two'); }
+    b.textContent = String(u.last.name).slice(0, 26);   /* name only; the serving shows once it is opened */
     box.append(b);
   });
   $('recentWrap').hidden = !list.length;
@@ -1501,7 +1499,8 @@ function openManual(from) {
   const d = from === 'fix' ? state.draft : null, v = d ? compute(d) : null;
   const t1 = x => (x > 0 ? String(Math.round(x * 10) / 10) : '');
   $('mName').value = d ? d.name : $('desc').value.trim();
-  $('mPortion').value = d && d.basisTyped ? d.basis : '';
+  $('mPortion').value = !d ? '' : d.basisTyped ? d.basis
+    : (realBasis(d) ? servingText({ basis: d.basis, units: d.fraction * d.count }) : '');
   MAN.forEach(([id, k]) => { $(id).value = v ? t1(v[k]) : ''; });
   $('manStatus').textContent = d ? 'These are the numbers for the amount now selected.' : 'Leave calories blank to work them out from the macros.';
   state.manualFrom = from;
@@ -1510,6 +1509,8 @@ function openManual(from) {
 }
 $('addManual').addEventListener('click', () => openManual('add'));
 $('fixManual').addEventListener('click', () => openManual('fix'));
+/* the numbers on the check screen open the same sheet, filled in and ready to change */
+['.cal', '.macros', '.limits'].forEach(s => document.querySelector('#result ' + s).addEventListener('click', () => { if (state.draft) openManual('fix'); }));
 $('manClose').addEventListener('click', () => $('manual').classList.remove('on'));
 $('manGo').addEventListener('click', () => {
   const fix = state.manualFrom === 'fix' && state.draft;
