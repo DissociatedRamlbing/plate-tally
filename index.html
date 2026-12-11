@@ -184,6 +184,9 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
 .m-row span:last-child,.m-sec span:last-child{flex:none;font-variant-numeric:tabular-nums;font-weight:600}
 .m-none{color:var(--muted);font-size:13px;padding:5px 0}
 #home .macros > div,#home .limits > span{cursor:pointer}
+.chip.two{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:1px;min-height:44px;
+  padding:4px 10px;text-align:left}
+.chip.two small{font-size:11.5px;font-weight:500;color:var(--muted)}
 
 @media (max-width:380px){
   .chip{padding:0 8px;font-size:13.5px}.chips{gap:5px}.step button{width:30px}.step output{min-width:30px}
@@ -441,7 +444,8 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
     <label class="vh" for="hint">What it is</label>
     <input id="hint" type="text" maxlength="120" placeholder="Say what it is, e.g. turkey burger, no bun" autocomplete="off">
     <div class="row">
-      <button class="go" id="fixGo" type="button">Read again with this</button>
+      <button class="go" id="fixAdd" type="button">Add this to it</button>
+      <button id="fixGo" type="button">Read again with this</button>
       <label for="pick" id="fixRetake" role="button" tabindex="0">Take a new photo</label>
       <label for="pickMore" id="fixMore" role="button" tabindex="0">Add a second photo</label>
       <button id="fixDrop" type="button">Discard</button>
@@ -630,13 +634,56 @@ function compute(d) {
 }
 
 /* Foods logged before, most frequent first. history is newest first. */
+/* ---- the serving a logged food stands for ---- */
+const VAGUE_BASIS = ['your usual amount', 'what you logged', 'the amount entered'];
+const realBasis = e => !!(e && e.basis && VAGUE_BASIS.indexOf(e.basis) < 0);
+/* How many of its "basis" a logged food was. ref is an earlier log of the same food that still names a
+   real basis, used when this one was logged as "your usual amount". */
+function servingOf(e, ref) {
+  if (realBasis(e)) return { basis: String(e.basis), units: (num(e.fraction) || 1) * (num(e.count) || 1) };
+  if (ref && realBasis(ref) && num(ref.kcal) > 0 && num(e.kcal) > 0)
+    return { basis: String(ref.basis), units: num(e.kcal) / num(ref.kcal) * (num(ref.fraction) || 1) * (num(ref.count) || 1) };
+  return null;
+}
+/* A number of units as a whole count times one of the app's fractions, when it fits. */
+function splitUnits(u) {
+  if (!(u > 0)) return null;
+  const near = (a, b) => Math.abs(a - b) <= 0.025 * Math.max(1, b);
+  for (let c = 1; c <= 12; c++) if (near(c, u)) return { count: c, fraction: 1 };
+  for (const [f] of FRACS) if (near(f, u)) return { count: 1, fraction: f };
+  for (let c = 2; c <= 12; c++) for (const [f] of FRACS) if (f !== 1 && near(c * f, u)) return { count: c, fraction: f };
+  return null;
+}
+/* Short words for a serving: "2 x 1 can (142 g)", "half of the whole package". */
+function servingText(s) {
+  if (!s) return '';
+  const sp = splitUnits(s.units);
+  let pre = '';
+  if (sp) {
+    if (sp.count > 1) pre += sp.count + ' \u00D7 ';
+    if (sp.fraction !== 1) pre += (FRACS.find(f => f[0] === sp.fraction) || ['', ''])[1] + ' of ';
+  } else pre = (Math.round(s.units * 10) / 10) + ' \u00D7 ';
+  let t = pre + s.basis;
+  if (t.length > 28) t = pre + s.basis.replace(/\s*\([^)]*\)/g, '');
+  return t.length > 30 ? t.slice(0, 29) + '\u2026' : t;
+}
+
+/* Which earlier log a usual food should be rebuilt from: the latest one when its serving is clear,
+   otherwise the latest log that names a real serving. */
+function usualPick(u) {
+  const s = servingOf(u.last, u.ref);
+  if (s && splitUnits(s.units)) return { e: u.last, ref: u.ref };
+  return u.ref ? { e: u.ref, ref: null } : { e: u.last, ref: null };
+}
+
 function usuals(history, max) {
   const map = new Map();
   history.forEach(e => {
     const key = String(e.name || '').trim().toLowerCase();
     if (!key || e.type !== 'entry') return;
     const u = map.get(key);
-    if (u) u.n++; else map.set(key, { key, n: 1, last: e });
+    if (u) { u.n++; if (!u.ref && realBasis(e)) u.ref = e; }
+    else map.set(key, { key, n: 1, last: e, ref: realBasis(e) ? e : null });
   });
   return Array.from(map.values()).sort((a, b) => b.n - a.n || num(b.last.at) - num(a.last.at)).slice(0, max);
 }
@@ -654,12 +701,16 @@ function mergeAnswers(list, food, questions) {
   return out.slice(0, 40);
 }
 
-function draftFrom(e, meal) {
+/* A new draft from a food logged before. Where its serving is known, the draft keeps the real basis with
+   the same count and fraction pre-selected, so "2 x 1 can" can be changed to 1 or 3 cans. */
+function draftFrom(e, meal, ref) {
+  const s = servingOf(e, ref), sp = s ? splitUnits(s.units) : null;
+  const base = {};
+  KEYS.forEach(k => { base[k] = num(e[k]) / (sp ? s.units : 1); });
   return {
-    name: e.name, source: 'repeat', basis: 'your usual amount',
-    base: { kcal: num(e.kcal), p: num(e.p), c: num(e.c), fib: num(e.fib), fs: num(e.fs), fi: num(e.fi), f: num(e.f), alc: num(e.alc),
-      sf: num(e.sf), as: num(e.as) },
-    low: num(e.kcal), high: num(e.kcal), questions: [], fraction: 1, count: 1, meal
+    name: e.name, source: 'repeat', basis: sp ? s.basis : 'your usual amount',
+    base, low: base.kcal, high: base.kcal, questions: [],
+    fraction: sp ? sp.fraction : 1, count: sp ? sp.count : 1, meal
   };
 }
 
@@ -792,6 +843,18 @@ function manualDraft(f, meal, prev) {
     base, low: base.kcal, high: base.kcal, questions: [], fraction: 1, count: 1, meal } };
 }
 
+/* Fold an add-on (a dressing, a sauce, a side) into a draft: the food becomes one item whose numbers
+   include it, so the amount pickers and later repeats scale the two together. */
+function withExtra(d, extra, extraName) {
+  const cur = compute(d), units = d.fraction * d.count, base = {};
+  KEYS.forEach(k => { base[k] = (cur[k] + num(extra[k])) / units; });
+  return Object.assign({}, d, {
+    name: (d.name + ' + ' + String(extraName || 'extra')).slice(0, 70), base, questions: [],
+    low: (cur.low + num(extra.low != null ? extra.low : extra.kcal)) / units,
+    high: (cur.high + num(extra.high != null ? extra.high : extra.kcal)) / units
+  });
+}
+
 function totals(entries) {
   const t = { kcal: 0, p: 0, c: 0, fib: 0, fs: 0, fi: 0, f: 0, alc: 0, sf: 0, as: 0 };
   entries.forEach(e => KEYS.forEach(k => { t[k] += num(e[k]); }));
@@ -846,7 +909,7 @@ function buildPrompt(hint, now, hasPhoto, known) {
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = { normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, calcTargets, macroBreakdown, MACROS, netCarbs, manualDraft, nearest, parseLoose, metersBetween, scaleLines };
+  module.exports = { normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, servingOf, servingText, splitUnits, usualPick, withExtra, calcTargets, macroBreakdown, MACROS, netCarbs, manualDraft, nearest, parseLoose, metersBetween, scaleLines };
   return;
 }
 
@@ -1059,7 +1122,7 @@ async function startReading(files, hint) {
     state.alt = null; state.draft = d;
     if (!state.editing && d.usual >= 1 && d.usual <= list.length) {
       d.questions = d.questions.slice(0, 1);
-      state.alt = { usual: draftFrom(list[d.usual - 1].last, d.meal), fresh: d };
+      state.alt = { usual: draftFrom(usualPick(list[d.usual - 1]).e, d.meal, usualPick(list[d.usual - 1]).ref), fresh: d };
       state.draft = state.alt.usual;
     }
     renderResult();
@@ -1085,6 +1148,7 @@ function chip(label, pressed, onTap) {
 function renderResult() {
   const d = state.draft; if (!d) return;
   const v = compute(d);
+  $('fixOpen').textContent = state.editing ? 'Change' : 'Not right';
   $('confirm').textContent = state.editing ? 'Save changes'
     : (state.day === today() ? 'Add to today' : 'Add to ' + dayWords(state.day)[1]);
   const th = $('rThumb'); th.hidden = !state.urls.length; if (state.urls.length) th.src = state.urls[0];
@@ -1142,8 +1206,11 @@ async function confirmDraft() {
   const btn = $('confirm'); btn.disabled = true;
   const old = state.editing ? state.entries.find(x => x.id === state.editing) : null;
   if (old) {
-    if (d.basisTyped) old.basis = d.basis;
-    const upd = Object.assign({}, old, { meal: d.meal, name: d.name, source: d.source,
+    /* keep the stored serving true to the numbers: an edit by amount scales it, a re-read or hand entry replaces it */
+    const serv = d.basis === 'what you logged'
+      ? { fraction: (num(old.fraction) || 1) * d.fraction, count: (num(old.count) || 1) * d.count }
+      : { basis: d.basis, fraction: d.fraction, count: d.count };
+    const upd = Object.assign({}, old, serv, { meal: d.meal, name: d.name, source: d.source,
       kcal: entry.kcal, p: entry.p, c: entry.c, fib: entry.fib, fs: entry.fs, fi: entry.fi, f: entry.f, alc: entry.alc, sf: entry.sf, as: entry.as, low: entry.low, high: entry.high });
     try {
       await store.save(upd);
@@ -1408,11 +1475,20 @@ async function openAdd() {
   await state.known;
   const list = usuals(state.history, 40);   /* most often logged first */
   const box = $('recents'); box.textContent = '';
-  list.forEach(u => box.append(chip(String(u.last.name).slice(0, 26), false, () => {
-    closeSheets(); freeUrls(); state.files = []; state.alt = null; state.editing = null;
-    state.draft = draftFrom(u.last, nowMeal());
-    renderResult(); note('resNote', ''); show('result');
-  })));
+  list.forEach(u => {
+    const pick = usualPick(u);
+    const b = chip('', false, () => {
+      closeSheets(); freeUrls(); state.files = []; state.alt = null; state.editing = null;
+      state.draft = draftFrom(pick.e, nowMeal(), pick.ref);
+      renderResult(); note('resNote', ''); show('result');
+    });
+    /* name, with the serving those numbers stand for underneath */
+    const n = document.createElement('span'); n.textContent = String(u.last.name).slice(0, 26);
+    b.append(n);
+    const sv = servingText(servingOf(pick.e, pick.ref));
+    if (sv) { const s = document.createElement('small'); s.textContent = sv; b.append(s); b.classList.add('two'); }
+    box.append(b);
+  });
   $('recentWrap').hidden = !list.length;
   $('recentWrap').scrollTop = 0;
 }
@@ -1459,7 +1535,11 @@ $('addGo').addEventListener('click', () => {
   startReading([], text);
 });
 $('desc').addEventListener('keydown', e => { if (e.key === 'Enter') $('addGo').click(); });
-$('stop').addEventListener('click', () => { if (ctl) ctl.abort(); state.editing = null; show('home'); });
+$('stop').addEventListener('click', () => {
+  if (ctl) ctl.abort();
+  if (state.addingOn) return;   /* the add-on step returns to the check screen by itself */
+  state.editing = null; show('home');
+});
 $('prevDay').addEventListener('click', () => { state.day = shiftDay(state.day, -1); state.entries = []; renderHome(); loadDay(); });
 $('nextDay').addEventListener('click', () => {
   if (state.day === today()) return;
@@ -1474,13 +1554,41 @@ $('fixOpen').addEventListener('click', () => {
   $('fixMore').hidden = !!state.editing || !state.files.length || state.files.length >= 3;
   $('fixRetake').hidden = !!state.editing;
   $('fixDrop').textContent = state.editing ? 'Cancel edit' : 'Discard';
-  $('hint').placeholder = state.editing ? 'Say what it really was, e.g. large fries'
-    : 'Say what it is, e.g. turkey burger, no bun';
+  $('fixTitle').textContent = state.editing ? 'Change this food' : 'What should change?';
+  $('hint').placeholder = state.editing ? 'e.g. ranch 2 tbsp, or what it was' : 'e.g. ranch 2 tbsp, or what it is';
   $('fix').classList.add('on');
 });
 $('fixClose').addEventListener('click', () => $('fix').classList.remove('on'));
 $('fixDrop').addEventListener('click', () => {
   $('fix').classList.remove('on'); state.draft = null; state.alt = null; state.editing = null; freeUrls(); note('homeNote', ''); show('home');
+});
+/* add a dressing, sauce or side to the food on the check screen, new or already logged */
+async function addOn(text) {
+  const d = state.draft; if (!d) return;
+  await ai.ready;
+  if (!ai.fn) { note('resNote', 'Estimating is not available in this view.', true); return; }
+  state.addingOn = true; ctl = new AbortController();
+  $('thumbs').textContent = ''; $('busyTitle').textContent = 'Working it out';
+  show('busy');
+  try {
+    const x = normalize(await ai.read([], text, ctl.signal, { usuals: [], answers: state.answers }));
+    if (x.error) note('resNote', x.error + ' Try describing it another way.', true);
+    else {
+      x.fraction = 1; x.count = 1;
+      const extra = compute(x);
+      state.alt = null; state.draft = withExtra(d, extra, x.name);
+      renderResult();
+      note('resNote', 'Added ' + x.name + ': +' + whole(extra.kcal) + ' calories.');
+    }
+  } catch (err) {
+    if (!(err && err.code === 'cancelled')) note('resNote', copyFor(err), true);
+  } finally { state.addingOn = false; show('result'); }
+}
+$('fixAdd').addEventListener('click', () => {
+  const text = $('hint').value.trim();
+  if (!text) { $('hint').focus(); return; }
+  $('fix').classList.remove('on');
+  addOn(text);
 });
 $('fixGo').addEventListener('click', () => {
   const hint = $('hint').value.trim();
