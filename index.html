@@ -184,6 +184,7 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
 .m-row span:last-child,.m-sec span:last-child{flex:none;font-variant-numeric:tabular-nums;font-weight:600}
 .m-none{color:var(--muted);font-size:13px;padding:5px 0}
 #home .macros > div,#home .limits > span{cursor:pointer}
+#rPer{text-align:right}
 #rEdit{font:inherit;font-size:13px;font-weight:600;font-stretch:100%;background:none;border:0;padding:6px 0 6px 8px;
   color:var(--muted);text-decoration:underline;cursor:pointer}
 #result .cal,#result .macros,#result .limits{cursor:pointer}
@@ -283,6 +284,7 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
       </div>
       <div class="rule thick"></div>
       <div class="cal"><span class="cal-k">Calories<button id="rEdit" type="button">Edit numbers</button></span><span class="cal-v" id="rKcal">0</span></div>
+      <div class="range" id="rPer"></div>
       <div class="range" id="rRange"></div>
       <div class="rule mid"></div>
       <dl class="macros">
@@ -670,6 +672,14 @@ function servingText(s) {
 
 /* Which earlier log a usual food should be rebuilt from: the latest one when its serving is clear,
    otherwise the latest log that names a real serving. */
+/* What the calorie count on the check screen is for, e.g. "for 2 x 1 can (142 g)". */
+function perText(d) {
+  const units = (num(d.fraction) || 1) * (num(d.count) || 1);
+  if (realBasis(d)) return 'for ' + servingText({ basis: String(d.basis), units });
+  const sp = splitUnits(units);
+  if (!sp || units === 1) return 'for ' + d.basis;
+  return 'for ' + (sp.count > 1 ? sp.count + ' \u00D7 ' : '') + (sp.fraction !== 1 ? (FRACS.find(f => f[0] === sp.fraction) || ['', ''])[1] + ' of ' : '') + d.basis;
+}
 function usualPick(u) {
   const s = servingOf(u.last, u.ref);
   if (s && splitUnits(s.units)) return { e: u.last, ref: u.ref };
@@ -910,7 +920,7 @@ function buildPrompt(hint, now, hasPhoto, known) {
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = { normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, servingOf, servingText, splitUnits, usualPick, withExtra, calcTargets, macroBreakdown, MACROS, netCarbs, manualDraft, nearest, parseLoose, metersBetween, scaleLines };
+  module.exports = { normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, servingOf, servingText, splitUnits, usualPick, withExtra, perText, calcTargets, macroBreakdown, MACROS, netCarbs, manualDraft, nearest, parseLoose, metersBetween, scaleLines };
   return;
 }
 
@@ -1157,6 +1167,7 @@ function renderResult() {
   const pill = $('rSource'); pill.textContent = SOURCES[d.source]; pill.classList.toggle('est', d.source === 'estimate' || d.source === 'text');
   if (d.place && (d.source === 'brand' || d.source === 'menu' || d.source === 'estimate')) pill.textContent += ' \u00B7 ' + d.place.slice(0, 22);
   $('rKcal').textContent = whole(v.kcal);
+  $('rPer').textContent = perText(d);
   $('rP').textContent = whole(v.p); $('rC').textContent = whole(v.nc);
   $('rF').textContent = whole(v.f); $('rA').textContent = whole(v.alc);
   $('rFib').textContent = whole(v.fib); $('rFs').textContent = whole(v.fs); $('rFi').textContent = whole(v.fi);
