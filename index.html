@@ -1436,6 +1436,8 @@ renderHome();
 /* ----- location: read only when the Restaurant button is tapped ----- */
 const getPos = () => new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej,
   { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }));   /* always a fresh fix, never a remembered one */
+const MAP_SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
 /* Named places that serve food within 150 m, closest first. Throws { why } when it cannot tell. */
 async function locate() {
   if (!navigator.geolocation) throw { why: 'none' };
@@ -1446,30 +1448,42 @@ async function locate() {
   if (state.nearPos && Date.now() - state.nearAt < 600000 && metersBetween(state.nearPos, here) < 40) return state.near;
   const f = '[amenity~"^(restaurant|fast_food|cafe|bar|pub|food_court|ice_cream)$"][name]';
   const q = '[out:json][timeout:8];(node(around:150,' + here.lat + ',' + here.lon + ')' + f + ';way(around:150,' + here.lat + ',' + here.lon + ')' + f + ';);out center 30;';
+  /* The public map servers are often busy. Ask the first; if it has not answered in 2.5 s ask the next as
+     well, and so on; the first good answer wins. */
+  const ask = (url, wait) => new Promise((res, rej) => setTimeout(() => {
+    withTimeout(fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'data=' + encodeURIComponent(q) }), 10000)
+      .then(r => { if (!r.ok) throw new Error('map ' + r.status); return r.json(); })
+      .then(j => { if (!j || !Array.isArray(j.elements)) throw new Error('map answer'); res(j.elements); })
+      .catch(rej);
+  }, wait));
   let list;
   try {
-    const r = await withTimeout(fetch('https://overpass-api.de/api/interpreter', {
-      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(q)
-    }), 9000);
-    list = nearest((await r.json()).elements, here.lat, here.lon, 8);
+    const tries = MAP_SERVERS.map((u, i) => ask(u, i * 2500));
+    const els = await new Promise((res, rej) => {
+      let left = tries.length;
+      tries.forEach(t => t.then(res, () => { if (--left === 0) rej(new Error('map')); }));
+    });
+    list = nearest(els, here.lat, here.lon, 8);
   } catch (e) { throw { why: 'map' }; }
   state.near = list; state.nearPos = here; state.nearAt = Date.now();
   return list;
 }
 
 /* ----- the Restaurant sheet ----- */
-const rest = { found: [], sel: null, run: 0, finding: null };
+const rest = { found: [], sel: null, run: 0, finding: null, retry: false };
 function renderRest() {
   const box = $('restChips'); box.textContent = '';
   const tap = v => () => { rest.sel = rest.sel === v ? null : v; renderRest(); if (rest.sel === 'other') $('restName').focus(); };
   rest.found.forEach((n, i) => box.append(chip(n.name.slice(0, 26), rest.sel === i, tap(i))));
   box.append(chip('Not listed', rest.sel === 'other', tap('other')));
+  if (rest.retry) box.append(chip('Try again', false, openRest));
   $('restName').hidden = rest.sel !== 'other';
 }
 async function openRest() {
   closeSheets();
   const run = ++rest.run;
-  rest.found = []; rest.sel = null; $('restName').value = ''; $('restDesc').value = '';
+  rest.found = []; rest.sel = null; rest.retry = false; $('restName').value = ''; $('restDesc').value = '';
   $('restStatus').textContent = 'Finding places near you\u2026';
   renderRest(); $('rest').classList.add('on');
   let why = '';
@@ -1478,10 +1492,11 @@ async function openRest() {
   if (run !== rest.run) return;
   rest.found = list;
   if (!list.length && rest.sel === null) rest.sel = 'other';
+  rest.retry = why === 'map' || why === 'nofix';
   $('restStatus').textContent = list.length ? 'Within 150 m. Tap yours, or leave them all to be checked.'
     : why === 'blocked' ? 'Location is blocked for this site. Type the restaurant name instead.'
     : why === 'nofix' || why === 'none' ? 'Your location could not be found. Type the restaurant name instead.'
-    : why === 'map' ? 'The map lookup did not answer. Type the restaurant name instead.'
+    : why === 'map' ? 'The map lookup did not answer. Try again, or type the restaurant name.'
     : 'No restaurants found within 150 m. Type the name instead.';
   renderRest();
 }
