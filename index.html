@@ -92,6 +92,10 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 
 .dock{display:flex;gap:8px;flex:none}
 .dock .secondary{padding:0 11px}
+/* home buttons: the two add buttons are narrow with wrapped words, the space goes to Restaurant */
+#home .dock > *{min-width:0}
+#home #addOpen{flex:51 1 0}#home #libShoot{flex:41 1 0}#home #restOpen{flex:119 1 0}#home #shoot{flex:65 1 0}
+#home #addOpen,#home #libShoot,#home #shoot{white-space:normal;text-align:center;line-height:1.1;padding:0 4px;font-size:15px}
 label.secondary{display:flex;align-items:center;justify-content:center;cursor:pointer;white-space:nowrap}
 .primary{flex:1;display:flex;align-items:center;justify-content:center;height:54px;background:var(--accent);
   color:var(--on-accent);border:0;font-family:var(--display);font-stretch:85%;font-weight:800;font-size:19px;
@@ -185,6 +189,7 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
 .m-none{color:var(--muted);font-size:13px;padding:5px 0}
 #home .macros > div,#home .limits > span{cursor:pointer}
 #rPer{text-align:right}
+#rest input[hidden]{display:none}
 #rEdit{font:inherit;font-size:13px;font-weight:600;font-stretch:100%;background:none;border:0;padding:6px 0 6px 8px;
   color:var(--muted);text-decoration:underline;cursor:pointer}
 #result .cal,#result .macros,#result .limits{cursor:pointer}
@@ -250,11 +255,11 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
       <ul class="meals" id="meals"></ul>
     </div>
     <p class="note" id="homeNote" role="status"></p>
-    <button class="goal" id="locLine" type="button" style="align-self:center" hidden>Turn on location for restaurant lookup &#8250;</button>
     <button class="goal" id="measureLine" type="button" style="align-self:center">Set up my hand and dishes &#8250;</button>
     <div class="dock">
       <button class="secondary" id="addOpen" type="button">Add by name</button>
       <label class="secondary" id="libShoot" for="pickLib" role="button" tabindex="0">Add photo</label>
+      <button class="secondary" id="restOpen" type="button">Restaurant</button>
       <label class="primary" id="shoot" for="pick" role="button" tabindex="0">Take photo</label>
       <input class="vh" id="pick" type="file" accept="image/*" capture="environment">
       <input class="vh" id="pickMore" type="file" accept="image/*" capture="environment">
@@ -518,6 +523,23 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
     <div class="row">
       <button class="go" id="manGo" type="button">Continue</button>
       <button id="manClose" type="button">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<div class="fix" id="rest" role="dialog" aria-modal="true" aria-labelledby="restTitle">
+  <div class="fix-box mbox">
+    <h3 id="restTitle">At a restaurant</h3>
+    <div class="q-t" id="restStatus" role="status"></div>
+    <div class="grow"><div class="chips" id="restChips" role="group" aria-labelledby="restTitle"></div></div>
+    <label class="vh" for="restName">Restaurant name</label>
+    <input id="restName" type="text" maxlength="60" placeholder="Restaurant name" autocomplete="off" hidden>
+    <label class="vh" for="restDesc">What you ordered</label>
+    <input id="restDesc" type="text" maxlength="120" placeholder="What did you order? (optional)" autocomplete="off">
+    <div class="row">
+      <label class="go" id="restShoot" for="pick" role="button" tabindex="0">Take photo</label>
+      <button id="restGo" type="button">Estimate from name</button>
+      <button id="restClose" type="button">Cancel</button>
     </div>
   </div>
 </div>
@@ -895,7 +917,10 @@ function buildPrompt(hint, now, hasPhoto, known) {
       : 'You are the estimating step of a calorie and macro tracking app. There is no photo. The user describes ONE thing they ate or drank: "' + said + '". Never use source "label". Use "brand" for a named chain or brand item, otherwise "estimate" with a typical portion, and set basis to the amount described.',
     'Local time: ' + now + '.',
     hasPhoto && said ? 'The user says: "' + said + '". Trust this over your own reading of the photo.' : '',
-    known && known.near && known.near.length ? 'Location: right now the user is within 150 m of these places that serve food, closest first: '
+    known && known.near && known.near.length && known.sure
+      ? 'Location: the user says this was ordered at ' + clean(known.near[0].name) + (known.near[0].kind ? ' (' + clean(known.near[0].kind) + ')' : '')
+      + '. If you can search the web, look this item up on that place\'s menu and official nutrition before you decide. Set "place" to that name exactly as written here. When that place publishes nutrition, use source "brand" with the published numbers for that exact item and size. If nothing is published, use the place and its menu to sharpen an "estimate".'
+    : known && known.near && known.near.length ? 'Location: right now the user is within 150 m of these places that serve food, closest first: '
       + known.near.map((n, i) => (i + 1) + '. ' + clean(n.name) + (n.kind ? ' (' + clean(n.kind) + ')' : '') + ', ' + Math.round(n.m) + ' m').join('; ')
       + '. Decide whether what they ate most likely came from one of these places (wrapper, logo, cup, tray, tableware, kind of dish) or was packaged or made at home. If you can search the web and the food is not plainly packaged or home-made, look this item up at every listed place, one search per place (its menu and official nutrition), before you decide; then choose the place whose menu fits what is in the photo best. If it came from one, set "place" to that name exactly as listed. When that place publishes nutrition, use source "brand" with the published numbers for that exact item and size. If nothing is published, use the place and its menu to sharpen an "estimate". If the food did not come from any of them, set "place" to null and ignore the list.' : '',
     '',
@@ -985,7 +1010,7 @@ const ai = {
   },
   read(files, hint, signal, known) {
     const now = new Date().toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-    return this.call(buildPrompt(hint, now, files.length > 0, known), files, signal, known && known.near ? known.near.length : 0);
+    return this.call(buildPrompt(hint, now, files.length > 0, known), files, signal, known && known.near && known.near.length ? (known.sure ? 3 : known.near.length) : 0);
   }
 };
 
@@ -1016,7 +1041,7 @@ const whole = x => String(Math.round(x));
 const state = { day: today(), entries: [], draft: null, alt: null, files: [], urls: [], hint: '', openMeal: null, loadSeq: 0, editing: null,
   history: [], answers: [], known: Promise.resolve(), profile: null, form: null,
   units: 'us', hand: {}, dishes: [], dishEdit: null,
-  locOn: false, near: [], nearAt: 0, nearPos: null, nearP: Promise.resolve([]), email: '' };
+  near: [], nearAt: 0, nearPos: null, restP: null, restSure: false, restHint: '', email: '' };
 const nowMeal = () => mealForHour(new Date().getHours() + new Date().getMinutes() / 60);
 let ctl = null;
 
@@ -1115,12 +1140,14 @@ async function startReading(files, hint) {
   const list = usuals(state.history, 15);
   ctl = new AbortController();
   try {
-    /* where the user is right now; an edit of an old item never uses it */
-    const near = state.editing || (state.fromLib && files.length) ? [] : await withTimeout(state.nearP, 7000).catch(() => []);
-    $('busyNote').textContent = near.length ? 'Checking ' + near.length + (near.length === 1 ? ' restaurant' : ' restaurants') + ' nearby. This can take a minute or two.'
+    /* restaurants count only when the reading was started from the Restaurant button */
+    const near = state.editing || !state.restP ? [] : await withTimeout(Promise.resolve(state.restP), 9000).catch(() => []);
+    const sure = state.restSure && near.length === 1;
+    $('busyNote').textContent = sure ? 'Looking up ' + near[0].name.slice(0, 28) + '. This can take a minute or two.'
+      : near.length ? 'Checking ' + near.length + (near.length === 1 ? ' restaurant' : ' restaurants') + ' nearby. This can take a minute or two.'
       : 'Usually 10 to 60 seconds.';
     const dishes = state.dishes.filter(x => x && x.name && num(x.diam) > 0).slice(0, 8);
-    const raw = await ai.read(files, hint, ctl.signal, { usuals: list, answers: state.answers, near, hand: state.hand, dishes });
+    const raw = await ai.read(files, hint, ctl.signal, { usuals: list, answers: state.answers, near, sure, hand: state.hand, dishes });
     const d = normalize(raw);
     const hit = near.find(n => n.name.toLowerCase() === d.place.trim().toLowerCase());
     d.place = hit ? hit.name : '';
@@ -1406,33 +1433,68 @@ $('tSave').addEventListener('click', async () => {
 buildMeals();
 renderHome();
 
-/* ----- location: checked silently with every photo once permission is given ----- */
+/* ----- location: read only when the Restaurant button is tapped ----- */
 const getPos = () => new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej,
   { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }));   /* always a fresh fix, never a remembered one */
-const saveLoc = v => { try { localStorage.setItem('platetally.loc', v); } catch (e) { /* this visit only */ } };
-function renderLoc() {
-  const b = $('locLine');
-  b.hidden = state.locOn || !navigator.geolocation;
-}
+/* Named places that serve food within 150 m, closest first. Throws { why } when it cannot tell. */
 async function locate() {
-  if (!state.locOn || !navigator.geolocation) return [];
+  if (!navigator.geolocation) throw { why: 'none' };
   let pos;
-  try { pos = await getPos(); }
-  catch (e) { if (e && e.code === 1) { state.locOn = false; saveLoc('off'); renderLoc(); } return []; }
+  try { pos = await getPos(); } catch (e) { throw { why: e && e.code === 1 ? 'blocked' : 'nofix' }; }
   const here = { lat: pos.coords.latitude, lon: pos.coords.longitude };
   /* same spot as a lookup in the last 10 minutes: reuse it */
   if (state.nearPos && Date.now() - state.nearAt < 600000 && metersBetween(state.nearPos, here) < 40) return state.near;
   const f = '[amenity~"^(restaurant|fast_food|cafe|bar|pub|food_court|ice_cream)$"][name]';
   const q = '[out:json][timeout:8];(node(around:150,' + here.lat + ',' + here.lon + ')' + f + ';way(around:150,' + here.lat + ',' + here.lon + ')' + f + ';);out center 30;';
-  const r = await withTimeout(fetch('https://overpass-api.de/api/interpreter', {
-    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(q)
-  }), 9000);
-  state.near = nearest((await r.json()).elements, here.lat, here.lon, 8);
-  state.nearPos = here; state.nearAt = Date.now();
-  return state.near;
+  let list;
+  try {
+    const r = await withTimeout(fetch('https://overpass-api.de/api/interpreter', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(q)
+    }), 9000);
+    list = nearest((await r.json()).elements, here.lat, here.lon, 8);
+  } catch (e) { throw { why: 'map' }; }
+  state.near = list; state.nearPos = here; state.nearAt = Date.now();
+  return list;
 }
-/* A failed check means "no restaurants", never the list from somewhere else. */
-const refreshNear = () => { state.nearP = locate().catch(() => []); return state.nearP; };
+
+/* ----- the Restaurant sheet ----- */
+const rest = { found: [], sel: null, run: 0, finding: null };
+function renderRest() {
+  const box = $('restChips'); box.textContent = '';
+  const tap = v => () => { rest.sel = rest.sel === v ? null : v; renderRest(); if (rest.sel === 'other') $('restName').focus(); };
+  rest.found.forEach((n, i) => box.append(chip(n.name.slice(0, 26), rest.sel === i, tap(i))));
+  box.append(chip('Not listed', rest.sel === 'other', tap('other')));
+  $('restName').hidden = rest.sel !== 'other';
+}
+async function openRest() {
+  closeSheets();
+  const run = ++rest.run;
+  rest.found = []; rest.sel = null; $('restName').value = ''; $('restDesc').value = '';
+  $('restStatus').textContent = 'Finding places near you\u2026';
+  renderRest(); $('rest').classList.add('on');
+  let why = '';
+  rest.finding = locate().catch(e => { why = (e && e.why) || 'map'; return []; });
+  const list = await rest.finding;
+  if (run !== rest.run) return;
+  rest.found = list;
+  if (!list.length && rest.sel === null) rest.sel = 'other';
+  $('restStatus').textContent = list.length ? 'Within 150 m. Tap yours, or leave them all to be checked.'
+    : why === 'blocked' ? 'Location is blocked for this site. Type the restaurant name instead.'
+    : why === 'nofix' || why === 'none' ? 'Your location could not be found. Type the restaurant name instead.'
+    : why === 'map' ? 'The map lookup did not answer. Type the restaurant name instead.'
+    : 'No restaurants found within 150 m. Type the name instead.';
+  renderRest();
+}
+/* What the reader should be told: one chosen or typed place, or every place found. False when a name is still needed. */
+function restChoice() {
+  if (rest.sel === 'other') {
+    const n = $('restName').value.trim().slice(0, 60);
+    return n ? { p: Promise.resolve([{ name: n, kind: '', m: 0 }]), sure: true } : false;
+  }
+  if (typeof rest.sel === 'number') return { p: Promise.resolve([rest.found[rest.sel]]), sure: true };
+  return { p: rest.finding || Promise.resolve([]), sure: false };
+}
+const noRest = () => { state.restP = null; state.restSure = false; state.restHint = ''; };
 
 let started = false;
 function start(name, display) {
@@ -1440,15 +1502,6 @@ function start(name, display) {
   started = true;
   store.uname = name; state.email = display || name;
   try { localStorage.setItem('platetally.name', name); } catch (e) { /* asked again next time */ }
-  try { state.locOn = localStorage.getItem('platetally.loc') === 'on'; } catch (e) { /* off */ }
-  renderLoc();
-  if (navigator.permissions && navigator.permissions.query) {
-    navigator.permissions.query({ name: 'geolocation' }).then(s => {
-      if (s.state === 'granted') { state.locOn = true; saveLoc('on'); }
-      if (s.state === 'denied') state.locOn = false;
-      renderLoc(); refreshNear();
-    }).catch(() => refreshNear());
-  } else refreshNear();
   show('home');
   state.known = Promise.all([store.history(), store.getPrefs()]).then(([hist, prefs]) => {
     state.history = hist;
@@ -1466,19 +1519,19 @@ function start(name, display) {
 const labelKey = (el, input) => el.addEventListener('keydown', e => {
   if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $(input).click(); }
 });
-labelKey($('shoot'), 'pick'); labelKey($('fixRetake'), 'pick');
+labelKey($('shoot'), 'pick'); labelKey($('fixRetake'), 'pick'); labelKey($('restShoot'), 'pick');
 labelKey($('fixMore'), 'pickMore'); labelKey($('libShoot'), 'pickLib');
 
-const closeSheets = () => { ['fix', 'add', 'macro', 'dish', 'acct'].forEach(id => $(id).classList.remove('on')); };
+const closeSheets = () => { ['fix', 'add', 'rest', 'macro', 'dish', 'acct'].forEach(id => $(id).classList.remove('on')); };
 const picked = (id, max, then) => $(id).addEventListener('change', e => {
   const files = Array.from(e.target.files || []).slice(0, max);
   e.target.value = '';
   closeSheets();
   if (files.length) then(files);
 });
-picked('pick', 1, files => { state.editing = null; state.fromLib = false; startReading(files, ''); });
-/* a photo from the library was taken some other time and place: no location lookup for it */
-picked('pickLib', 3, files => { state.editing = null; state.fromLib = true; startReading(files, ''); });
+picked('pick', 1, files => { state.editing = null; state.fromLib = false; const hint = state.restHint; state.restHint = ''; startReading(files, hint); });
+/* a photo from the library was taken some other time and place: never a restaurant lookup */
+picked('pickLib', 3, files => { state.editing = null; state.fromLib = true; noRest(); startReading(files, ''); });
 picked('pickMore', 1, files => startReading(state.files.concat(files).slice(0, 3), state.hint));
 
 async function openAdd() {
@@ -1543,7 +1596,7 @@ $('manGo').addEventListener('click', () => {
 $('addGo').addEventListener('click', () => {
   const text = $('desc').value.trim();
   if (!text) { $('desc').focus(); return; }
-  closeSheets(); state.editing = null; state.fromLib = false;
+  closeSheets(); state.editing = null; state.fromLib = false; noRest();
   startReading([], text);
 });
 $('desc').addEventListener('keydown', e => { if (e.key === 'Enter') $('addGo').click(); });
@@ -1721,18 +1774,24 @@ $('pickDish').addEventListener('change', async ev => {
 });
 labelKey($('dishShoot'), 'pickDish');
 
-/* ----- location hooks ----- */
-$('locLine').addEventListener('click', async () => {
-  note('homeNote', 'Asking for your location\u2026');
-  try { await getPos(); state.locOn = true; saveLoc('on'); renderLoc(); refreshNear(); note('homeNote', 'Location is on. It is checked with each photo.'); }
-  catch (e) {
-    note('homeNote', e && e.code === 1 ? 'Location is blocked for this site. Allow it in your browser settings, then tap again.'
-      : 'Your location could not be found. Try again outdoors or near a window.', true);
-  }
+/* ----- Restaurant button ----- */
+$('shoot').addEventListener('click', noRest);          /* a plain photo never looks at restaurants */
+$('restOpen').addEventListener('click', openRest);
+$('restClose').addEventListener('click', () => { rest.run++; $('rest').classList.remove('on'); });
+$('restShoot').addEventListener('click', e => {
+  const c = restChoice();
+  if (!c) { e.preventDefault(); $('restName').focus(); return; }
+  state.restP = c.p; state.restSure = c.sure; state.restHint = $('restDesc').value.trim();
 });
-/* start the check the moment a photo or description is begun, so it is ready when the reading starts */
-['shoot', 'fixRetake', 'fixMore', 'addGo', 'addOpen'].forEach(id => $(id).addEventListener('click', refreshNear));
-document.addEventListener('visibilitychange', () => { if (!document.hidden && started) refreshNear(); });
+$('restGo').addEventListener('click', () => {
+  const c = restChoice(), text = $('restDesc').value.trim();
+  if (!c) { $('restName').focus(); return; }
+  if (!text) { $('restDesc').focus(); return; }
+  closeSheets(); state.editing = null; state.fromLib = false;
+  state.restP = c.p; state.restSure = c.sure; state.restHint = '';
+  startReading([], text);
+});
+$('restDesc').addEventListener('keydown', e => { if (e.key === 'Enter') $('restGo').click(); });
 
 /* ----- who is using the app: a name checked against the name list ----- */
 async function enter(name, quiet) {

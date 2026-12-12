@@ -32,7 +32,7 @@ and are unused.
 
 Nutrition labels read from the photo; otherwise Claude's estimate.
 
-Location is checked silently with every photo once permission is given. Restaurants within 150 m
-come from OpenStreetMap (Overpass API), which receives your coordinates. The reader gets that list,
-looks the item up at each of them on the web (one search per place, up to eight), and uses the
-published nutrition of the place that fits. No restaurants nearby, or a failed check, means a plain reading.
+Location is read only when the Restaurant button is tapped. Named places that serve food within 150 m
+(OpenStreetMap) are shown as boxes: tap one, type a name under "Not listed", or leave them all to be
+checked. The reader then looks the item up on that menu and uses published nutrition where it exists.
+Take photo, Add photo and Add by name never read location.
