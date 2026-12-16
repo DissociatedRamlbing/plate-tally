@@ -581,7 +581,7 @@ const ACTIVITY = [[1.2, 'Sedentary'], [1.375, 'Light'], [1.55, 'Moderate'], [1.7
 const MEALS = [['breakfast', 'Breakfast'], ['lunch', 'Lunch'], ['dinner', 'Dinner'], ['snacks', 'Snacks']];
 const FRACS = [[0.25, '\u00BC'], [1 / 3, '\u2153'], [0.5, '\u00BD'], [2 / 3, '\u2154'], [1, 'All']];
 const SOURCES = { label: 'Read from label', brand: 'Known brand item', estimate: 'Estimated from photo',
-  text: 'Estimated from description', repeat: 'Same as last time', manual: 'Entered by hand', menu: 'Restaurant menu lookup' };
+  text: 'Estimated from description', repeat: 'Same as last time', past: 'Based on a past food', manual: 'Entered by hand', menu: 'Restaurant menu lookup' };
 const MODEL_SOURCES = ['label', 'brand', 'estimate'];
 
 const num = v => { const x = Number(v); return Number.isFinite(x) ? x : 0; };
@@ -671,6 +671,7 @@ function normalize(raw) {
     servings: Math.max(0, num(raw.servings_per_package)),
     basisServings: Math.max(0, num(raw.basis_servings)),
     usual: Math.max(0, Math.round(num(raw.usual))),
+    from: Math.max(0, Math.round(num(raw.from))),
     dish: Math.max(0, Math.round(num(raw.dish))),
     scale: raw.scale === 'dish' || raw.scale === 'hand' ? raw.scale : 'none',
     place: raw.place == null ? '' : String(raw.place).slice(0, 60)
@@ -945,8 +946,18 @@ function buildPrompt(hint, now, hasPhoto, known) {
   const memory = [];
   if (us.length) {
     memory.push('', 'Foods this user has logged before, most frequent first:');
-    us.forEach((u, i) => memory.push((i + 1) + '. ' + clean(u.last.name) + ' \u2014 ' + Math.round(num(u.last.kcal)) + ' kcal, logged ' + u.n + (u.n === 1 ? ' time' : ' times')));
+    const g = v => String(Math.round(num(v) * 10) / 10);
+    us.forEach((u, i) => {
+      const e = u.last, sv = hasPhoto ? '' : servingText(servingOf(e, u.ref));
+      /* a described food may point back at one of these, so it gets the full numbers and when it was eaten */
+      memory.push((i + 1) + '. ' + clean(e.name) + ' \u2014 ' + (hasPhoto ? Math.round(num(e.kcal)) + ' kcal'
+        : (sv ? clean(sv) + ': ' : '') + Math.round(num(e.kcal)) + ' kcal, protein ' + g(e.p) + ' g, carbs ' + g(e.c) + ' g (fiber ' + g(e.fib) + ' g), fat ' + g(e.f) + ' g'
+          + (num(e.alc) >= 0.5 ? ', alcohol ' + g(e.alc) + ' g' : '') + '; last eaten ' + clean(e.day) + ' at ' + clean(e.meal))
+        + ', logged ' + u.n + (u.n === 1 ? ' time' : ' times'));
+    });
     memory.push('If this is clearly the same food in a similar amount as one of these, set "usual" to its number and ask at most 1 question. Otherwise set "usual" to null. Do not match on a loose resemblance.');
+    if (!hasPhoto) memory.push((known.today ? 'Today is ' + clean(known.today) + '. ' : '')
+      + 'If the description points back at something eaten before ("the salad from yesterday", "my usual tuna", "same as last time but double", "half of Sunday\'s rice", "that again with cheese"), find it in the list above by name, day or meal and work from that entry\'s numbers, scaled or adjusted to what is described now, instead of estimating from scratch. Then set "from" to its number and write basis as the amount now described. If nothing in the list fits, estimate as usual and leave "from" null. "from" and "usual" may both be set.');
   }
   if (ans.length) {
     memory.push('', 'Answers this user chose before:');
@@ -1180,7 +1191,9 @@ async function startReading(files, hint) {
   if (!ai.fn) return fail('Estimating is not available in this view. Open Plate Tally inside Claude.');
   if (files.length && !ai.maxImages) return fail('This view cannot send photos to Claude.');
   await state.known;
-  const list = usuals(state.history, 15);
+  const list = usuals(state.history, files.length ? 15 : 60);   /* a description may point back at any past food */
+  const t = new Date(), todayStr = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0')
+    + ' (' + t.toLocaleDateString('en-US', { weekday: 'long' }) + ')';
   ctl = new AbortController();
   try {
     /* restaurants count only when the reading was started from the Restaurant button */
@@ -1190,13 +1203,16 @@ async function startReading(files, hint) {
       : near.length ? 'Checking ' + near.length + (near.length === 1 ? ' restaurant' : ' restaurants') + ' nearby. This can take a minute or two.'
       : 'Usually 10 to 60 seconds.';
     const dishes = state.dishes.filter(x => x && x.name && num(x.diam) > 0).slice(0, 8);
-    const raw = await ai.read(files, hint, ctl.signal, { usuals: list, answers: state.answers, near, sure, hand: state.hand, dishes });
+    const raw = await ai.read(files, hint, ctl.signal, { usuals: list, answers: state.answers, today: todayStr, near, sure, hand: state.hand, dishes });
     const d = normalize(raw);
     const hit = near.find(n => n.name.toLowerCase() === d.place.trim().toLowerCase());
     d.place = hit ? hit.name : '';
     if (raw && raw._searched && d.source === 'brand' && d.place) d.source = 'menu';
     if (d.error) return fail(d.error + (files.length ? ' Try another photo.' : ' Try describing it another way.'));
     if (!files.length && d.source === 'estimate') d.source = 'text';
+    /* worked out from a food logged before: say which one */
+    const past = !files.length && d.from >= 1 && d.from <= list.length ? list[d.from - 1].last : null;
+    if (past && d.source === 'text') d.source = 'past';
     d.dishName = d.dish >= 1 && d.dish <= dishes.length ? dishes[d.dish - 1].name : '';
     if (d.scale === 'dish' && !d.dishName) d.scale = 'none';
     d.meal = state.editing && state.draft ? state.draft.meal : nowMeal();
@@ -1208,7 +1224,9 @@ async function startReading(files, hint) {
     }
     renderResult();
     const hasHand = ['index', 'width', 'thumb', 'span'].some(k => num(state.hand[k]) > 0);
-    note('resNote', files.length && d.source === 'estimate' && d.scale === 'none' && hasHand && state.draft === d
+    note('resNote', past && state.draft === d
+      ? 'Based on your ' + String(past.name).slice(0, 40) + ' from ' + new Date(past.day + 'T12:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) + ' (' + Math.round(num(past.kcal)) + ' cal).'
+      : files.length && d.source === 'estimate' && d.scale === 'none' && hasHand && state.draft === d
       ? 'For a tighter estimate, retake with your finger beside the food.' : '');
     show('result');
   } catch (err) {
@@ -1234,7 +1252,7 @@ function renderResult() {
     : (state.day === today() ? 'Add to today' : 'Add to ' + dayWords(state.day)[1]);
   const th = $('rThumb'); th.hidden = !state.urls.length; if (state.urls.length) th.src = state.urls[0];
   $('rName').textContent = d.name;
-  const pill = $('rSource'); pill.textContent = SOURCES[d.source]; pill.classList.toggle('est', d.source === 'estimate' || d.source === 'text');
+  const pill = $('rSource'); pill.textContent = SOURCES[d.source]; pill.classList.toggle('est', d.source === 'estimate' || d.source === 'text' || d.source === 'past');
   if (d.place && (d.source === 'brand' || d.source === 'menu' || d.source === 'estimate')) pill.textContent += ' \u00B7 ' + d.place.slice(0, 22);
   $('rKcal').textContent = whole(v.kcal);
   $('rPer').textContent = perText(d);
@@ -1705,7 +1723,7 @@ async function addOn(text) {
   $('thumbs').textContent = ''; $('busyTitle').textContent = 'Working it out';
   show('busy');
   try {
-    const x = normalize(await ai.read([], text, ctl.signal, { usuals: [], answers: state.answers }));
+    const x = normalize(await ai.read([], text, ctl.signal, { usuals: usuals(state.history, 60), answers: state.answers }));
     if (x.error) note('resNote', x.error + ' Try describing it another way.', true);
     else {
       x.fraction = 1; x.count = 1;
