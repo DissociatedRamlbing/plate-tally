@@ -189,6 +189,11 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
 .m-none{color:var(--muted);font-size:13px;padding:5px 0}
 #home .macros > div,#home .limits > span{cursor:pointer}
 #rPer{text-align:right}
+.parts{width:100%;border-collapse:collapse;table-layout:fixed;font-size:12.5px;font-variant-numeric:tabular-nums}
+.parts th{font-weight:600;color:var(--muted);text-align:right;padding:0 0 2px 4px;width:38px}
+.parts th:first-child{text-align:left;width:auto;padding-left:0}
+.parts td{text-align:right;padding:3px 0 3px 4px;border-top:1px solid var(--line, #d9dad6);white-space:nowrap}
+.parts td:first-child{text-align:left;padding-left:0;overflow:hidden;text-overflow:ellipsis}
 #rest input[hidden]{display:none}
 #rEdit{font:inherit;font-size:13px;font-weight:600;font-stretch:100%;background:none;border:0;padding:6px 0 6px 8px;
   color:var(--muted);text-decoration:underline;cursor:pointer}
@@ -322,6 +327,9 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
         <div class="q">
           <div class="q-t" id="mealTitle">Meal</div>
           <div class="chips" id="mealChips" role="group" aria-labelledby="mealTitle"></div>
+        </div>
+        <div class="q" id="rPartsBox" hidden>
+          <table class="parts" id="rParts" aria-label="What each ingredient adds"></table>
         </div>
       </div>
     </div>
@@ -597,6 +605,35 @@ function macro(o) {
     f: num(o.fat_g), alc: num(o.alcohol_g), sf: num(o.saturated_fat_g), as: num(o.added_sugar_g) };
 }
 
+/* ---- what an estimate is made of: one line per ingredient ---- */
+const PKEYS = ['kcal', 'p', 'c', 'fib', 'f', 'alc'];
+/* The reader's ingredient list, made to add up to the totals. Dropped when it is too far off to trust. */
+function cleanParts(raw, base) {
+  const list = (Array.isArray(raw) ? raw : []).slice(0, 8).map(x => {
+    const m = macro(x), o = { name: String((x && x.name) || '').trim().slice(0, 40) };
+    PKEYS.forEach(k => { o[k] = Math.max(0, m[k]); });
+    return o;
+  }).filter(x => x.name);
+  if (list.length < 2) return [];
+  const sum = k => list.reduce((s, x) => s + x[k], 0);
+  const sk = sum('kcal');
+  if (!(sk > 0) || !(base.kcal > 0) || Math.abs(sk - base.kcal) > 0.25 * base.kcal) return [];
+  PKEYS.forEach(k => { const s = sum(k); if (s > 0) list.forEach(x => { x[k] = x[k] * base[k] / s; }); });
+  return list;
+}
+/* The ingredient lines for the amount now chosen on the check screen. */
+function partsNow(d) {
+  if (!d || !Array.isArray(d.parts) || !d.parts.length) return [];
+  let mult = d.fraction * d.count;
+  (d.questions || []).forEach(q => { mult *= q.options[q.sel].mult; });
+  return d.parts.map(x => {
+    const o = { name: x.name };
+    PKEYS.forEach(k => { o[k] = num(x[k]) * mult; });
+    o.nc = Math.max(0, o.c - o.fib);
+    return o;
+  });
+}
+
 /* Turn Claude's reply into a draft the screen can trust. */
 function normalize(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw { code: 'invalid_json' };
@@ -626,6 +663,7 @@ function normalize(raw) {
   if (!low || !high || low > base.kcal || high < base.kcal) { low = base.kcal; high = base.kcal; }
   return {
     name: String(raw.name || 'Food').slice(0, 70),
+    parts: cleanParts(raw.parts, base),
     source,
     basis: String(raw.basis || 'what is shown').slice(0, 60),
     base, low, high, questions, fraction, count: 1,
@@ -743,6 +781,7 @@ function draftFrom(e, meal, ref) {
     name: e.name, source: 'repeat', basis: sp ? s.basis : 'your usual amount',
     base, low: base.kcal, high: base.kcal, questions: [],
     fraction: sp ? sp.fraction : 1, count: sp ? sp.count : 1, meal,
+    parts: (Array.isArray(e.parts) ? e.parts : []).map(x => { const o = { name: x.name }; PKEYS.forEach(k => { o[k] = num(x[k]) / (sp ? s.units : 1); }); return o; }),
     last: sp ? servingText(s) : ''   /* shown on the check screen as the serving used last time */
   };
 }
@@ -881,7 +920,10 @@ function manualDraft(f, meal, prev) {
 function withExtra(d, extra, extraName) {
   const cur = compute(d), units = d.fraction * d.count, base = {};
   KEYS.forEach(k => { base[k] = (cur[k] + num(extra[k])) / units; });
-  return Object.assign({}, d, {
+  /* the add-on becomes one more ingredient line; a food with no lines yet becomes the first */
+  const now = partsNow(d), one = (name, src) => { const o = { name: String(name).slice(0, 40) }; PKEYS.forEach(k => { o[k] = num(src[k]) / units; }); return o; };
+  const parts = (now.length ? now.map(x => one(x.name, x)) : [one(d.name, cur)]).concat([one(extraName || 'extra', extra)]).slice(0, 9);
+  return Object.assign({}, d, { parts,
     name: (d.name + ' + ' + String(extraName || 'extra')).slice(0, 70), base, questions: [],
     low: (cur.low + num(extra.low != null ? extra.low : extra.kcal)) / units,
     high: (cur.high + num(extra.high != null ? extra.high : extra.kcal)) / units
@@ -939,13 +981,14 @@ function buildPrompt(hint, now, hasPhoto, known) {
     memory.join('\n'),
     hasPhoto ? scaleLines(known && known.hand, known && known.dishes).join('\n') : '',
     '',
+    hasPhoto ? '' : 'Because this is estimated from a description: when it has more than one ingredient or component, add a "parts" array with one entry per ingredient (at most 8), each like {"name":"1/2 avocado","kcal":120,"protein_g":1.5,"carbs_g":6,"fiber_g":5,"fat_g":11,"alcohol_g":0}. Put the amount in the name. Each part covers its share of the basis, and the parts must add up to the totals. A single food has no parts.',
     'Reply with only one JSON object in this shape:',
     '{"name":"Grilled chicken salad","source":"estimate","basis":"the bowl shown","kcal":410,"protein_g":38,"carbs_g":14,"fiber_g":5,"fiber_soluble_g":1.5,"fiber_insoluble_g":3.5,"fat_g":22,"alcohol_g":0,"saturated_fat_g":4,"added_sugar_g":2,"low_kcal":340,"high_kcal":520,"default_fraction":1,"serving_size":null,"servings_per_package":null,"basis_servings":null,"usual":null,"place":null,"dish":null,"scale":"none","questions":[{"prompt":"Dressing?","default":1,"options":[{"label":"None","mult":1,"add":{"kcal":-120,"protein_g":0,"carbs_g":-2,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":-13,"alcohol_g":0}},{"label":"Vinaigrette","mult":1,"add":{"kcal":0,"protein_g":0,"carbs_g":0,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":0,"alcohol_g":0}},{"label":"Ranch","mult":1,"add":{"kcal":60,"protein_g":0,"carbs_g":1,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":7,"alcohol_g":0}}]}]}'
   ].filter(l => l !== '').join('\n');
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = { normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, servingOf, servingText, splitUnits, usualPick, withExtra, perText, calcTargets, macroBreakdown, MACROS, netCarbs, manualDraft, nearest, parseLoose, metersBetween, scaleLines };
+  module.exports = { normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, servingOf, servingText, splitUnits, usualPick, withExtra, perText, cleanParts, partsNow, calcTargets, macroBreakdown, MACROS, netCarbs, manualDraft, nearest, parseLoose, metersBetween, scaleLines };
   return;
 }
 
@@ -1229,6 +1272,15 @@ function renderResult() {
     q.options.forEach((o, i) => row.append(chip(o.label, q.sel === i, () => { q.sel = i; renderResult(); })));
     wrap.append(t, row); qs.append(wrap);
   });
+  /* one line per ingredient: what each adds, for the amount chosen */
+  const pl = partsNow(d), pt = $('rParts'); pt.textContent = '';
+  $('rPartsBox').hidden = !pl.length;
+  if (pl.length) {
+    const hasAlc = pl.some(x => x.alc >= 0.5);
+    const row = (cells, tag) => { const tr = document.createElement('tr'); cells.forEach(c => { const el = document.createElement(tag); el.textContent = c; tr.append(el); }); return tr; };
+    pt.append(row(['Ingredient', 'Cal', 'Prot', 'Net C', 'Fiber', 'Fat'].concat(hasAlc ? ['Alc'] : []), 'th'));
+    pl.forEach(x => pt.append(row([x.name, whole(x.kcal), whole(x.p), whole(x.nc), whole(x.fib), whole(x.f)].concat(hasAlc ? [whole(x.alc)] : []), 'td')));
+  }
   const mc = $('mealChips'); mc.textContent = '';
   MEALS.forEach(([id, label]) => mc.append(chip(label, d.meal === id, () => { d.meal = id; renderResult(); })));
 }
@@ -1241,7 +1293,8 @@ async function confirmDraft() {
     id: 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
     type: 'entry', day: state.day, meal: d.meal, at: Date.now(), place: d.place || '', scale: d.scale || 'none', dish: d.dishName || '',
     name: d.name, source: d.source, basis: d.basis, fraction: d.fraction, count: d.count, serving: d.serving || '',
-    kcal: r1(v.kcal), p: r1(v.p), c: r1(v.c), fib: r1(v.fib), fs: r1(v.fs), fi: r1(v.fi), f: r1(v.f), alc: r1(v.alc), sf: r1(v.sf), as: r1(v.as), low: r1(v.low), high: r1(v.high)
+    kcal: r1(v.kcal), p: r1(v.p), c: r1(v.c), fib: r1(v.fib), fs: r1(v.fs), fi: r1(v.fi), f: r1(v.f), alc: r1(v.alc), sf: r1(v.sf), as: r1(v.as), low: r1(v.low), high: r1(v.high),
+    parts: partsNow(d).map(x => { const o = { name: x.name }; PKEYS.forEach(k => { o[k] = r1(x[k]); }); return o; })
   };
   const btn = $('confirm'); btn.disabled = true;
   const old = state.editing ? state.entries.find(x => x.id === state.editing) : null;
@@ -1251,7 +1304,7 @@ async function confirmDraft() {
       ? { fraction: (num(old.fraction) || 1) * d.fraction, count: (num(old.count) || 1) * d.count }
       : { basis: d.basis, fraction: d.fraction, count: d.count };
     const upd = Object.assign({}, old, serv, { meal: d.meal, name: d.name, source: d.source,
-      kcal: entry.kcal, p: entry.p, c: entry.c, fib: entry.fib, fs: entry.fs, fi: entry.fi, f: entry.f, alc: entry.alc, sf: entry.sf, as: entry.as, low: entry.low, high: entry.high });
+      kcal: entry.kcal, p: entry.p, c: entry.c, fib: entry.fib, fs: entry.fs, fi: entry.fi, f: entry.f, alc: entry.alc, sf: entry.sf, as: entry.as, low: entry.low, high: entry.high, parts: entry.parts });
     try {
       await store.save(upd);
       const swap = l => l.map(x => x.id === upd.id ? upd : x);
@@ -1326,7 +1379,8 @@ function openEdit(e) {
     base: { kcal: num(e.kcal), p: num(e.p), c: num(e.c), fib: num(e.fib), fs: num(e.fs), fi: num(e.fi), f: num(e.f), alc: num(e.alc),
       sf: num(e.sf), as: num(e.as) },
     low: num(e.low) || num(e.kcal), high: num(e.high) || num(e.kcal),
-    questions: [], fraction: 1, count: 1, meal: e.meal
+    questions: [], fraction: 1, count: 1, meal: e.meal,
+    parts: Array.isArray(e.parts) ? e.parts : []
   };
   renderResult(); note('resNote', ''); show('result');
 }
