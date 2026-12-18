@@ -189,6 +189,10 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
 .m-none{color:var(--muted);font-size:13px;padding:5px 0}
 #home .macros > div,#home .limits > span{cursor:pointer}
 #rPer{text-align:right}
+.why{font-size:13px;line-height:1.3;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden;overflow-wrap:anywhere}
+.ref{display:inline-block;margin-top:3px;font-size:13px;font-weight:600;color:var(--ink);text-decoration:underline;max-width:100%;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ref[hidden]{display:none}
 .parts{width:100%;border-collapse:collapse;table-layout:fixed;font-size:12.5px;font-variant-numeric:tabular-nums}
 .parts th{font-weight:600;color:var(--muted);text-align:right;padding:0 0 2px 4px;width:38px}
 .parts th:first-child{text-align:left;width:auto;padding-left:0}
@@ -327,6 +331,11 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
         <div class="q">
           <div class="q-t" id="mealTitle">Meal</div>
           <div class="chips" id="mealChips" role="group" aria-labelledby="mealTitle"></div>
+        </div>
+        <div class="q" id="rSrcBox">
+          <div class="q-t">Where these numbers come from</div>
+          <div class="why" id="rWhy"></div>
+          <a class="ref" id="rRef" target="_blank" rel="noopener noreferrer" hidden></a>
         </div>
         <div class="q" id="rPartsBox" hidden>
           <table class="parts" id="rParts" aria-label="What each ingredient adds"></table>
@@ -605,6 +614,34 @@ function macro(o) {
     f: num(o.fat_g), alc: num(o.alcohol_g), sf: num(o.saturated_fat_g), as: num(o.added_sugar_g) };
 }
 
+/* ---- where the numbers come from: a few words and, where one honestly exists, a link ---- */
+const usdaLink = term => 'https://fdc.nal.usda.gov/food-search?query=' + encodeURIComponent(String(term || '').slice(0, 60));
+/* A source link is kept only when the web search really returned that page (or one on the same site). */
+function checkedUrl(url, found) {
+  if (!url || !Array.isArray(found) || !found.length) return '';
+  const host = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
+  const bare = u => String(u).replace(/[#?].*$/, '').replace(/\/+$/, '');
+  return found.find(u => bare(u) === bare(url)) || found.find(u => host(u) && host(u) === host(url)) || '';
+}
+function sourceInfo(d) {
+  if (!d) return { text: '', link: null };
+  const src = d.source, host = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
+  if (src === 'manual') return { text: 'Numbers you entered yourself.', link: null };
+  let text = d.why || '';
+  if (src === 'repeat') {
+    const when = d.lastDay ? ' from ' + new Date(d.lastDay + 'T12:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
+    text = 'Same numbers as your entry' + when + '. ' + (text || 'How that entry was worked out was not recorded.');
+  } else if (!text) {
+    text = src === 'label' ? 'Read from the nutrition label in your photo.'
+      : src === 'brand' ? 'The maker\'s published values, from the reader\'s general knowledge. No page was looked up.'
+      : src === 'menu' ? 'Looked up on the restaurant\'s menu.'
+      : 'Standard reference values from the reader\'s general knowledge. No page was looked up.';
+  }
+  if (d.refUrl) return { text, link: { label: 'Source: ' + host(d.refUrl), url: d.refUrl } };
+  if (src === 'label') return { text, link: null };            /* the label in the photo is the source */
+  return { text, link: { label: 'Compare with USDA FoodData Central', url: usdaLink(d.refTerm || d.name) } };
+}
+
 /* ---- what an estimate is made of: one line per ingredient ---- */
 const PKEYS = ['kcal', 'p', 'c', 'fib', 'f', 'alc'];
 /* The reader's ingredient list, made to add up to the totals. Dropped when it is too far off to trust. */
@@ -664,6 +701,9 @@ function normalize(raw) {
   return {
     name: String(raw.name || 'Food').slice(0, 70),
     parts: cleanParts(raw.parts, base),
+    why: String(raw.why || '').replace(/\s+/g, ' ').trim().slice(0, 240),
+    refTerm: String(raw.ref_term || '').replace(/\s+/g, ' ').trim().slice(0, 60),
+    refUrl: /^https:\/\/[^\s"<>]+$/.test(String(raw.ref_url || '')) ? String(raw.ref_url).slice(0, 300) : '',
     source,
     basis: String(raw.basis || 'what is shown').slice(0, 60),
     base, low, high, questions, fraction, count: 1,
@@ -782,6 +822,7 @@ function draftFrom(e, meal, ref) {
     name: e.name, source: 'repeat', basis: sp ? s.basis : 'your usual amount',
     base, low: base.kcal, high: base.kcal, questions: [],
     fraction: sp ? sp.fraction : 1, count: sp ? sp.count : 1, meal,
+    why: e.why || '', refTerm: e.refTerm || '', refUrl: e.refUrl || '', lastDay: e.day || '',
     parts: (Array.isArray(e.parts) ? e.parts : []).map(x => { const o = { name: x.name }; PKEYS.forEach(k => { o[k] = num(x[k]) / (sp ? s.units : 1); }); return o; }),
     last: sp ? servingText(s) : ''   /* shown on the check screen as the serving used last time */
   };
@@ -924,7 +965,7 @@ function withExtra(d, extra, extraName) {
   /* the add-on becomes one more ingredient line; a food with no lines yet becomes the first */
   const now = partsNow(d), one = (name, src) => { const o = { name: String(name).slice(0, 40) }; PKEYS.forEach(k => { o[k] = num(src[k]) / units; }); return o; };
   const parts = (now.length ? now.map(x => one(x.name, x)) : [one(d.name, cur)]).concat([one(extraName || 'extra', extra)]).slice(0, 9);
-  return Object.assign({}, d, { parts,
+  return Object.assign({}, d, { parts, why: ((d.why ? d.why + ' ' : '') + 'Plus ' + String(extraName || 'extra') + ', added by you.').slice(0, 240),
     name: (d.name + ' + ' + String(extraName || 'extra')).slice(0, 70), base, questions: [],
     low: (cur.low + num(extra.low != null ? extra.low : extra.kcal)) / units,
     high: (cur.high + num(extra.high != null ? extra.high : extra.kcal)) / units
@@ -993,13 +1034,14 @@ function buildPrompt(hint, now, hasPhoto, known) {
     hasPhoto ? scaleLines(known && known.hand, known && known.dishes).join('\n') : '',
     '',
     hasPhoto ? '' : 'Because this is estimated from a description: when it has more than one ingredient or component, add a "parts" array with one entry per ingredient (at most 8), each like {"name":"1/2 avocado","kcal":120,"protein_g":1.5,"carbs_g":6,"fiber_g":5,"fat_g":11,"alcohol_g":0}. Put the amount in the name. Each part covers its share of the basis, and the parts must add up to the totals. A single food has no parts.',
+    'Also add three keys that say where the numbers come from. "why": one or two plain sentences, at most 200 characters, naming the source and the amount it is per, for example "Nutrition Facts panel in the photo: 50 kcal per 1 oz serving, 2.5 servings." or "Standard reference values for nonfat milk, about 83 kcal per cup (USDA)." or "Published menu nutrition for a 6-inch turkey sub." Be honest: when the numbers come from your general knowledge of standard reference values and not from a label or a page you looked up, say "standard reference values" and do not name a page. "ref_term": a short food-database search term for the main food, such as "milk, nonfat" or the brand and product name. "ref_url": only when you used web search and took the numbers from a page it returned, that page\'s exact URL; otherwise null. Never write a URL from memory.',
     'Reply with only one JSON object in this shape:',
     '{"name":"Grilled chicken salad","source":"estimate","basis":"the bowl shown","kcal":410,"protein_g":38,"carbs_g":14,"fiber_g":5,"fiber_soluble_g":1.5,"fiber_insoluble_g":3.5,"fat_g":22,"alcohol_g":0,"saturated_fat_g":4,"added_sugar_g":2,"low_kcal":340,"high_kcal":520,"default_fraction":1,"serving_size":null,"servings_per_package":null,"basis_servings":null,"usual":null,"place":null,"dish":null,"scale":"none","questions":[{"prompt":"Dressing?","default":1,"options":[{"label":"None","mult":1,"add":{"kcal":-120,"protein_g":0,"carbs_g":-2,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":-13,"alcohol_g":0}},{"label":"Vinaigrette","mult":1,"add":{"kcal":0,"protein_g":0,"carbs_g":0,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":0,"alcohol_g":0}},{"label":"Ranch","mult":1,"add":{"kcal":60,"protein_g":0,"carbs_g":1,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":7,"alcohol_g":0}}]}]}'
   ].filter(l => l !== '').join('\n');
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = { normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, servingOf, servingText, splitUnits, usualPick, withExtra, perText, cleanParts, partsNow, calcTargets, macroBreakdown, MACROS, netCarbs, manualDraft, nearest, parseLoose, metersBetween, scaleLines };
+  module.exports = { normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, servingOf, servingText, splitUnits, usualPick, withExtra, perText, cleanParts, partsNow, sourceInfo, checkedUrl, usdaLink, calcTargets, macroBreakdown, MACROS, netCarbs, manualDraft, nearest, parseLoose, metersBetween, scaleLines };
   return;
 }
 
@@ -1059,7 +1101,7 @@ const ai = {
     const body = await r.json().catch(() => ({}));
     if (!r.ok) throw { code: body.code || 'upstream_error' };
     const out = parseLoose(body.text);
-    if (out && typeof out === 'object') out._searched = !!body.searched;
+    if (out && typeof out === 'object') { out._searched = !!body.searched; out._urls = Array.isArray(body.urls) ? body.urls : []; }
     return out;
   },
   read(files, hint, signal, known) {
@@ -1205,6 +1247,7 @@ async function startReading(files, hint) {
     const dishes = state.dishes.filter(x => x && x.name && num(x.diam) > 0).slice(0, 8);
     const raw = await ai.read(files, hint, ctl.signal, { usuals: list, answers: state.answers, today: todayStr, near, sure, hand: state.hand, dishes });
     const d = normalize(raw);
+    d.refUrl = checkedUrl(d.refUrl, raw && raw._urls);   /* only a page the search really returned */
     const hit = near.find(n => n.name.toLowerCase() === d.place.trim().toLowerCase());
     d.place = hit ? hit.name : '';
     if (raw && raw._searched && d.source === 'brand' && d.place) d.source = 'menu';
@@ -1290,6 +1333,11 @@ function renderResult() {
     q.options.forEach((o, i) => row.append(chip(o.label, q.sel === i, () => { q.sel = i; renderResult(); })));
     wrap.append(t, row); qs.append(wrap);
   });
+  /* where the numbers come from: up to three lines, and a link when there is one */
+  const si = sourceInfo(d), rf = $('rRef');
+  $('rWhy').textContent = si.text;
+  rf.hidden = !si.link;
+  if (si.link) { rf.textContent = si.link.label + ' \u203A'; rf.href = si.link.url; } else rf.removeAttribute('href');
   /* one line per ingredient: what each adds, for the amount chosen */
   const pl = partsNow(d), pt = $('rParts'); pt.textContent = '';
   $('rPartsBox').hidden = !pl.length;
@@ -1312,6 +1360,7 @@ async function confirmDraft() {
     type: 'entry', day: state.day, meal: d.meal, at: Date.now(), place: d.place || '', scale: d.scale || 'none', dish: d.dishName || '',
     name: d.name, source: d.source, basis: d.basis, fraction: d.fraction, count: d.count, serving: d.serving || '',
     kcal: r1(v.kcal), p: r1(v.p), c: r1(v.c), fib: r1(v.fib), fs: r1(v.fs), fi: r1(v.fi), f: r1(v.f), alc: r1(v.alc), sf: r1(v.sf), as: r1(v.as), low: r1(v.low), high: r1(v.high),
+    why: d.why || '', refTerm: d.refTerm || '', refUrl: d.refUrl || '', lastDay: d.lastDay || '',
     parts: partsNow(d).map(x => { const o = { name: x.name }; PKEYS.forEach(k => { o[k] = r1(x[k]); }); return o; })
   };
   const btn = $('confirm'); btn.disabled = true;
@@ -1322,7 +1371,8 @@ async function confirmDraft() {
       ? { fraction: (num(old.fraction) || 1) * d.fraction, count: (num(old.count) || 1) * d.count }
       : { basis: d.basis, fraction: d.fraction, count: d.count };
     const upd = Object.assign({}, old, serv, { meal: d.meal, name: d.name, source: d.source,
-      kcal: entry.kcal, p: entry.p, c: entry.c, fib: entry.fib, fs: entry.fs, fi: entry.fi, f: entry.f, alc: entry.alc, sf: entry.sf, as: entry.as, low: entry.low, high: entry.high, parts: entry.parts });
+      kcal: entry.kcal, p: entry.p, c: entry.c, fib: entry.fib, fs: entry.fs, fi: entry.fi, f: entry.f, alc: entry.alc, sf: entry.sf, as: entry.as, low: entry.low, high: entry.high, parts: entry.parts,
+      why: entry.why, refTerm: entry.refTerm, refUrl: entry.refUrl, lastDay: entry.lastDay });
     try {
       await store.save(upd);
       const swap = l => l.map(x => x.id === upd.id ? upd : x);
@@ -1398,6 +1448,7 @@ function openEdit(e) {
       sf: num(e.sf), as: num(e.as) },
     low: num(e.low) || num(e.kcal), high: num(e.high) || num(e.kcal),
     questions: [], fraction: 1, count: 1, meal: e.meal,
+    why: e.why || '', refTerm: e.refTerm || '', refUrl: e.refUrl || '', lastDay: e.lastDay || '',
     parts: Array.isArray(e.parts) ? e.parts : []
   };
   renderResult(); note('resNote', ''); show('result');

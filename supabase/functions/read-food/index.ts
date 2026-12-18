@@ -80,6 +80,8 @@ Deno.serve(async (req: Request) => {
   // deno-lint-ignore no-explicit-any
   let out: any = null;
   let searched = false;
+  // Pages the web search really returned, so the app can show a source link it did not have to trust Claude for.
+  const urls: string[] = [];
   // A long run of searches can pause; hand the partial turn back and let Claude finish.
   for (let round = 0; round < 4; round++) {
     let r: Response;
@@ -99,6 +101,13 @@ Deno.serve(async (req: Request) => {
     }
     out = await r.json();
     if (Array.isArray(out.content) && out.content.some((b: { type: string }) => b.type === "server_tool_use")) searched = true;
+    // deno-lint-ignore no-explicit-any
+    for (const b of (Array.isArray(out.content) ? out.content : []) as any[]) {
+      if (b.type !== "web_search_tool_result" || !Array.isArray(b.content)) continue;
+      for (const hit of b.content) {
+        if (hit && typeof hit.url === "string" && /^https:\/\//.test(hit.url) && urls.length < 60 && !urls.includes(hit.url)) urls.push(hit.url);
+      }
+    }
     if (out.stop_reason !== "pause_turn") break;
     messages.push({ role: "assistant", content: out.content });
   }
@@ -112,5 +121,5 @@ Deno.serve(async (req: Request) => {
   const text = blocks.slice(from).filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
   if (out.stop_reason === "refusal") return reply(422, { code: "refused" });
   if (!text.trim()) return reply(502, { code: "empty_completion" });
-  return reply(200, { text, searched });
+  return reply(200, { text, searched, urls });
 });
