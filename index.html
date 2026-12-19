@@ -466,9 +466,9 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
   <div class="fix-box">
     <h3 id="fixTitle">What should change?</h3>
     <label class="vh" for="hint">What it is</label>
-    <input id="hint" type="text" maxlength="120" placeholder="Say what it is, e.g. turkey burger, no bun" autocomplete="off">
+    <input id="hint" type="text" maxlength="120" placeholder="e.g. I had 130 g, add ranch 2 tbsp" autocomplete="off">
     <div class="row">
-      <button class="go" id="fixAdd" type="button">Add this to it</button>
+      <button class="go" id="fixAdd" type="button">Apply this</button>
       <button id="fixGo" type="button">Read again with this</button>
       <label for="pick" id="fixRetake" role="button" tabindex="0">Take a new photo</label>
       <label for="pickMore" id="fixMore" role="button" tabindex="0">Add a second photo</label>
@@ -972,6 +972,66 @@ function withExtra(d, extra, extraName) {
   });
 }
 
+/* ---- changing a food from a typed note: a new amount, an addition, or a correction ---- */
+/* The unit the food is counted in and how many of them the screen shows now. */
+function unitOf(d) {
+  const picked = (num(d.fraction) || 1) * (num(d.count) || 1);
+  if (d.unit && d.unit.basis) return { basis: d.unit.basis, units: (num(d.unit.units) || 1) * picked };
+  if (realBasis(d)) return { basis: String(d.basis), units: picked };
+  return { basis: '', units: 1 };
+}
+function adjustPrompt(d, text, past) {
+  const clean = s => String(s == null ? '' : s).replace(/[\r\n"\\]/g, ' ').slice(0, 120);
+  const g = v => String(Math.round(num(v) * 10) / 10);
+  const cur = compute(d), u = unitOf(d);
+  const nums = (o, k) => g(o.kcal / k) + ' kcal, protein ' + g(o.p / k) + ' g, carbs ' + g(o.c / k) + ' g, fiber ' + g(o.fib / k) + ' g, fat ' + g(o.f / k) + ' g, alcohol ' + g(o.alc / k) + ' g';
+  const parts = partsNow(d);
+  return [
+    'You are adjusting one food that is already in a calorie log. Do not start over; work from the numbers given.',
+    'Food: ' + clean(d.name) + '.',
+    u.basis ? 'One unit of it is: ' + clean(u.basis) + ' = ' + nums(cur, u.units) + '.' : 'The size of what was logged is not known in grams or cups.',
+    'The log now holds ' + (u.basis ? String(Math.round(u.units * 1000) / 1000) + ' unit(s)' : 'one amount') + ' = ' + nums(cur, 1) + '.',
+    d.why ? 'How it was worked out: ' + clean(d.why) : '',
+    parts.length ? 'Its ingredients now: ' + parts.map(x => clean(x.name) + ' (' + g(x.kcal) + ' kcal)').join('; ') + '.' : '',
+    past && past.length ? 'Foods this user has logged before, in case the note names one: ' + past.slice(0, 40).map(x => clean(x.last.name).slice(0, 50) + ' (' + Math.round(num(x.last.kcal)) + ' kcal' + (servingText(servingOf(x.last, x.ref)) ? ' for ' + clean(servingText(servingOf(x.last, x.ref))) : '') + ')').join('; ') + '.' : '',
+    'The user wrote this note about it: "' + clean(text) + '"',
+    'Decide what the note means and reply with only one JSON object, one of these:',
+    '1. The note says how much they really had (grams, ounces, cups, pieces, a fraction, "double", "only half"), and the unit size is known: {"kind":"amount","units":0.684,"basis":"130 g","note":"130 g of a 190 g serving"} where "units" is the total number of units they had as a decimal, and "basis" is that amount in a few words.',
+    '2. The note adds something eaten with it (a dressing, sauce, topping, side): {"kind":"add","extra":{"name":"Ranch dressing, 2 tbsp","kcal":140,"protein_g":0,"carbs_g":2,"fiber_g":0,"fat_g":14,"alcohol_g":0,"saturated_fat_g":2,"added_sugar_g":1},"note":"..."} with numbers for the whole amount added.',
+    '3. Anything else: the note corrects what the food is, removes or swaps an ingredient, changes how it was cooked, gives an amount when the unit size is not known, or combines several changes: {"kind":"replace","food":{"name":"...","basis":"the amount actually eaten, in a few words","kcal":0,"protein_g":0,"carbs_g":0,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":0,"alcohol_g":0,"saturated_fat_g":0,"added_sugar_g":0,"low_kcal":0,"high_kcal":0,"why":"one sentence on where the numbers come from","parts":null},"note":"..."} with numbers for the whole amount actually eaten, changed only as far as the note requires. Use "parts" (as an array of {"name","kcal","protein_g","carbs_g","fiber_g","fat_g","alcohol_g"}) only when the food has several ingredients.',
+    '4. You cannot tell what they mean: {"kind":"unclear","note":"a short question to ask them"}.',
+    '"note" is one short sentence, at most 100 characters, saying what you did. An unclear unit such as "tsb" is a reason to answer "unclear", not to guess.'
+  ].filter(Boolean).join('\n');
+}
+/* Apply the reader's answer to the food on the check screen. Returns { draft, said } or { ask }. */
+function applyAdjust(d, r) {
+  const kind = r && r.kind, said = String((r && r.note) || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+  const cur = compute(d), u = unitOf(d);
+  if (kind === 'amount') {
+    const n = num(r.units), factor = n / u.units;
+    if (!u.basis || !(n > 0) || !(factor > 0.02 && factor < 50)) return { ask: (kind === 'amount' && !u.basis ? '' : said) || 'Say the amount another way, for example 130 g or 1.5 cups.' };
+    const sp = splitUnits(n), per = sp ? 1 / u.units : factor, base = {};
+    KEYS.forEach(k => { base[k] = cur[k] * per; });
+    const parts = partsNow(d).map(x => { const o = { name: x.name }; PKEYS.forEach(k => { o[k] = x[k] * per; }); return o; });
+    const typed = String(r.basis || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    return { said, draft: Object.assign({}, d, { base, parts, low: cur.low * per, high: cur.high * per, questions: [], unit: null, serving: '',
+      basis: sp ? u.basis : (typed || (Math.round(n * 100) / 100) + ' \u00D7 ' + u.basis),
+      fraction: sp ? sp.fraction : 1, count: sp ? sp.count : 1 }) };
+  }
+  if (kind === 'add' && r.extra && num(r.extra.kcal) >= 0 && String(r.extra.name || '').trim()) {
+    return { said, draft: withExtra(d, macro(r.extra), String(r.extra.name).trim().slice(0, 40)) };
+  }
+  if (kind === 'replace' && r.food && num(r.food.kcal) > 0) {
+    const nd = normalize(Object.assign({ source: 'estimate' }, r.food, { questions: [] }));
+    if (nd.error) return { ask: said || nd.error };
+    nd.source = 'text';   /* corrected from a typed note, so no longer straight off a label or a photo */
+    nd.fraction = 1; nd.count = 1; nd.meal = d.meal; nd.refUrl = ''; nd.lastDay = '';
+    if (!nd.refTerm) nd.refTerm = d.refTerm || '';
+    return { said, draft: nd };
+  }
+  return { ask: said || 'That was not clear. Say the amount you had, or what to add or change.' };
+}
+
 function totals(entries) {
   const t = { kcal: 0, p: 0, c: 0, fib: 0, fs: 0, fi: 0, f: 0, alc: 0, sf: 0, as: 0 };
   entries.forEach(e => KEYS.forEach(k => { t[k] += num(e[k]); }));
@@ -1041,7 +1101,7 @@ function buildPrompt(hint, now, hasPhoto, known) {
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = { normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, servingOf, servingText, splitUnits, usualPick, withExtra, perText, cleanParts, partsNow, sourceInfo, checkedUrl, usdaLink, calcTargets, macroBreakdown, MACROS, netCarbs, manualDraft, nearest, parseLoose, metersBetween, scaleLines };
+  module.exports = { normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, servingOf, servingText, splitUnits, usualPick, withExtra, perText, cleanParts, partsNow, sourceInfo, checkedUrl, usdaLink, unitOf, adjustPrompt, applyAdjust, calcTargets, macroBreakdown, MACROS, netCarbs, manualDraft, nearest, parseLoose, metersBetween, scaleLines };
   return;
 }
 
@@ -1104,6 +1164,7 @@ const ai = {
     if (out && typeof out === 'object') { out._searched = !!body.searched; out._urls = Array.isArray(body.urls) ? body.urls : []; }
     return out;
   },
+  ask(prompt, signal) { return this.call(prompt, [], signal, 0); },
   read(files, hint, signal, known) {
     const now = new Date().toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
     return this.call(buildPrompt(hint, now, files.length > 0, known), files, signal, known && known.near && known.near.length ? (known.sure ? 3 : known.near.length) : 0);
@@ -1449,6 +1510,7 @@ function openEdit(e) {
     low: num(e.low) || num(e.kcal), high: num(e.high) || num(e.kcal),
     questions: [], fraction: 1, count: 1, meal: e.meal,
     why: e.why || '', refTerm: e.refTerm || '', refUrl: e.refUrl || '', lastDay: e.lastDay || '',
+    unit: realBasis(e) ? { basis: String(e.basis), units: (num(e.fraction) || 1) * (num(e.count) || 1) } : null,
     parts: Array.isArray(e.parts) ? e.parts : []
   };
   renderResult(); note('resNote', ''); show('result');
@@ -1758,14 +1820,16 @@ $('fixOpen').addEventListener('click', () => {
   $('fixRetake').hidden = !!state.editing;
   $('fixDrop').textContent = state.editing ? 'Cancel edit' : 'Discard';
   $('fixTitle').textContent = state.editing ? 'Change this food' : 'What should change?';
-  $('hint').placeholder = state.editing ? 'e.g. ranch 2 tbsp, or what it was' : 'e.g. ranch 2 tbsp, or what it is';
+  $('hint').placeholder = 'e.g. I had 130 g, add ranch 2 tbsp';
+  /* reading again starts over from the photo or the words: offer it only for a new food */
+  $('fixGo').hidden = !!state.editing;
   $('fix').classList.add('on');
 });
 $('fixClose').addEventListener('click', () => $('fix').classList.remove('on'));
 $('fixDrop').addEventListener('click', () => {
   $('fix').classList.remove('on'); state.draft = null; state.alt = null; state.editing = null; freeUrls(); note('homeNote', ''); show('home');
 });
-/* add a dressing, sauce or side to the food on the check screen, new or already logged */
+/* apply a typed note to the food on the check screen: a new amount, something added, or a correction */
 async function addOn(text) {
   const d = state.draft; if (!d) return;
   await ai.ready;
@@ -1774,14 +1838,15 @@ async function addOn(text) {
   $('thumbs').textContent = ''; $('busyTitle').textContent = 'Working it out';
   show('busy');
   try {
-    const x = normalize(await ai.read([], text, ctl.signal, { usuals: usuals(state.history, 60), answers: state.answers }));
-    if (x.error) note('resNote', x.error + ' Try describing it another way.', true);
+    const before = compute(d);
+    const out = applyAdjust(d, await ai.ask(adjustPrompt(d, text, usuals(state.history, 40)), ctl.signal));
+    if (out.ask) note('resNote', out.ask, true);
     else {
-      x.fraction = 1; x.count = 1;
-      const extra = compute(x);
-      state.alt = null; state.draft = withExtra(d, extra, x.name);
+      state.alt = null; state.draft = out.draft;
       renderResult();
-      note('resNote', 'Added ' + x.name + ': +' + whole(extra.kcal) + ' calories.');
+      const after = compute(out.draft);
+      /* the before and after are the app's own arithmetic, so the change is plain to see */
+      note('resNote', 'Your note: ' + text.slice(0, 40) + '. ' + whole(before.kcal) + ' \u2192 ' + whole(after.kcal) + ' calories.' + (out.said ? ' ' + out.said : ''));
     }
   } catch (err) {
     if (!(err && err.code === 'cancelled')) note('resNote', copyFor(err), true);
