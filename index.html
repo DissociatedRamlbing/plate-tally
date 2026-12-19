@@ -533,6 +533,7 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
     <h3 id="acctTitle">Account</h3>
     <div class="sub" id="acctWho"></div>
     <div class="q-t" id="acctHere"></div>
+    <div class="q-t" id="acctLookups"></div>
     <div class="q-t" id="acctPlacesT" hidden>Saved places. Tap one to remove it.</div>
     <div class="chips" id="acctPlaces" role="group" aria-labelledby="acctPlacesT"></div>
     <div class="row">
@@ -1159,6 +1160,7 @@ if (typeof module === 'object' && module.exports) {
 const SUPABASE_URL = 'https://fshrvjskhmxaacswnjax.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_Tcq2hsgqMdWfcqyQUTutLg_8dyTYk8L';   /* publishable: safe to ship */
 const READ_URL = SUPABASE_URL + '/functions/v1/read-food';
+const NEAR_URL = SUPABASE_URL + '/functions/v1/near-food';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej({ code: 'timeout' }), ms))]);
 const ok = r => { if (r.error) throw r.error; return r.data; };
@@ -1175,7 +1177,8 @@ const store = {
   async history() { return rows(await rpc('pt_history', { p_name: this.uname })).filter(e => e.type === 'entry'); },
   async getPrefs() { return (await rpc('pt_prefs', { p_name: this.uname })) || {}; },
   setPrefs(prefs) { return rpc('pt_set_prefs', { p_name: this.uname, p_data: prefs }); },
-  remove(id) { return rpc('pt_remove', { p_name: this.uname, p_id: id }); }
+  remove(id) { return rpc('pt_remove', { p_name: this.uname, p_id: id }); },
+  async placesToday() { return num(await rpc('pt_places_today', { p_name: this.uname })); }
 };
 
 /* ---------- photo reading: the server function holds the AI key ---------- */
@@ -1249,7 +1252,7 @@ const whole = x => String(Math.round(x));
 const state = { day: today(), entries: [], draft: null, alt: null, files: [], urls: [], hint: '', openMeal: null, loadSeq: 0, editing: null,
   history: [], answers: [], known: Promise.resolve(), profile: null, form: null,
   units: 'us', hand: {}, dishes: [], dishEdit: null,
-  places: [], here: '', herePos: null, hereAt: 0, hereP: null,
+  places: [], here: '', herePos: null, hereAt: 0, hereP: null, lookups: null,
   near: [], nearAt: 0, nearPos: null, restP: null, restSure: false, restHint: '', email: '' };
 const nowMeal = () => mealForHour(new Date().getHours() + new Date().getMinutes() / 60);
 let ctl = null;
@@ -1703,8 +1706,17 @@ renderHome();
 /* ----- location: read only when the Restaurant button is tapped ----- */
 const getPos = () => new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej,
   { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }));   /* always a fresh fix, never a remembered one */
-const MAP_SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter',
-  'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+/* the free map servers, used only when the Google lookup is not available */
+const MAP_SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+/* Ask the app's own server, which asks Google. Returns the list, or throws { why } with 'cap' when the day's limit is used up. */
+async function googleNear(here) {
+  const r = await withTimeout(fetch(NEAR_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SUPABASE_KEY },
+    body: JSON.stringify({ name: store.uname, lat: here.lat, lon: here.lon }) }), 9000);
+  const j = await r.json().catch(() => ({}));
+  if (j && isFinite(j.used) && isFinite(j.cap)) state.lookups = { used: j.used, cap: j.cap };
+  if (r.ok && Array.isArray(j.places)) return j.places.map(x => ({ name: String(x.name || ''), kind: String(x.kind || ''), m: num(x.m) })).filter(x => x.name);
+  throw { why: j && (j.code === 'cap' || j.code === 'google_quota') ? 'cap' : 'google' };
+}
 /* Named places that serve food within 150 m, closest first. Throws { why } when it cannot tell. */
 async function locate() {
   if (!navigator.geolocation) throw { why: 'none' };
@@ -1715,6 +1727,12 @@ async function locate() {
   if (state.nearPos && Date.now() - state.nearAt < 600000 && metersBetween(state.nearPos, here) < 40) return state.near;
   const f = '[amenity~"^(restaurant|fast_food|cafe|bar|pub|food_court|ice_cream)$"][name]';
   const q = '[out:json][timeout:8];(node(around:150,' + here.lat + ',' + here.lon + ')' + f + ';way(around:150,' + here.lat + ',' + here.lon + ')' + f + ';);out center 30;';
+  /* Google first. If today's limit is used up, say so; for any other trouble fall back to the free map servers. */
+  try {
+    const g = await googleNear(here);
+    state.near = g; state.nearPos = here; state.nearAt = Date.now();
+    return g;
+  } catch (e) { if (e && e.why === 'cap') throw e; }
   /* The public map servers are often busy. Ask the first; if it has not answered in 2.5 s ask the next as
      well, and so on; the first good answer wins. */
   const ask = (url, wait) => new Promise((res, rej) => setTimeout(() => {
@@ -1829,9 +1847,12 @@ async function openRest() {
   rest.found = list;
   if (!list.length && rest.sel === null) rest.sel = 'other';
   rest.retry = why === 'map' || why === 'nofix';
-  $('restStatus').textContent = list.length ? 'Within 150 m. Tap yours, or leave them all to be checked.'
+  /* say so once most of the day's lookups are gone, so the limit never comes as a surprise */
+  const lk = state.lookups, warn = lk && lk.used >= 0.8 * lk.cap ? ' ' + lk.used + ' of ' + lk.cap + ' lookups used today.' : '';
+  $('restStatus').textContent = list.length ? 'Within 150 m. Tap yours, or leave them all to be checked.' + warn
     : why === 'blocked' ? 'Location is blocked for this site. Type the restaurant name instead.'
     : why === 'nofix' || why === 'none' ? 'Your location could not be found. Type the restaurant name instead.'
+    : why === 'cap' ? 'Today\'s restaurant lookups are used up' + (state.lookups ? ' (' + state.lookups.cap + ')' : '') + '. They reset at midnight Pacific. Type the restaurant name instead.'
     : why === 'map' ? 'The map lookup did not answer. Try again, or type the restaurant name.'
     : 'No restaurants found within 150 m. Type the name instead.';
   renderRest();
@@ -2182,6 +2203,8 @@ $('siName').addEventListener('keydown', e => { if (e.key === 'Enter') $('siGo').
 $('signOut').addEventListener('click', () => {
   $('acctWho').textContent = 'Using Plate Tally as ' + state.email;
   renderAcctPlaces(); whereAmI().then(renderAcctPlaces);
+  $('acctLookups').textContent = '';
+  store.placesToday().then(n => { $('acctLookups').textContent = 'Restaurant lookups today: ' + n + ' of ' + ((state.lookups && state.lookups.cap) || 200) + ', for everyone on the list. Resets at midnight Pacific.'; }).catch(() => {});
   $('acct').classList.add('on');
 });
 $('acctClose').addEventListener('click', () => $('acct').classList.remove('on'));

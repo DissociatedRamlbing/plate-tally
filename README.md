@@ -42,3 +42,7 @@ Places: the app reads location quietly when it opens and before each reading. A 
 restaurant looked up through the Restaurant button carries the restaurant's name. Saved spots (name and
 coordinates) live in the user's settings; each food stores the place name only. The reader is told where the
 user is and where each past food was eaten, so a home salad is not mistaken for a restaurant salad.
+
+Restaurant lookup: the `near-food` function asks Google Places (New) Nearby Search with the `GOOGLE_PLACES_KEY`
+secret. It stops at 200 lookups a day for everyone together and returns the running count; the app warns from
+160 and falls back to the free OpenStreetMap servers when Google cannot be reached.
