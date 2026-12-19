@@ -36,3 +36,9 @@ Location is read only when the Restaurant button is tapped. Named places that se
 (OpenStreetMap) are shown as boxes: tap one, type a name under "Not listed", or leave them all to be
 checked. The reader then looks the item up on that menu and uses published nutrition where it exists.
 Take photo, Add photo and Add by name never read location.
+
+Places: the app reads location quietly when it opens and before each reading. A spot can be saved under a name
+(Home, Work, a second home) from the check screen; foods logged within 150 m of it carry that name, and a
+restaurant looked up through the Restaurant button carries the restaurant's name. Saved spots (name and
+coordinates) live in the user's settings; each food stores the place name only. The reader is told where the
+user is and where each past food was eaten, so a home salad is not mistaken for a restaurant salad.

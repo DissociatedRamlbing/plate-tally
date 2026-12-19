@@ -333,6 +333,10 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
           <div class="q-t" id="mealTitle">Meal</div>
           <div class="chips" id="mealChips" role="group" aria-labelledby="mealTitle"></div>
         </div>
+        <div class="q">
+          <div class="q-t" id="whereTitle">Where</div>
+          <div class="chips" id="whereChips" role="group" aria-labelledby="whereTitle"></div>
+        </div>
         <div class="q" id="rSrcBox">
           <div class="q-t">Where these numbers come from</div>
           <div class="why" id="rWhy"></div>
@@ -509,10 +513,28 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
   </div>
 </div>
 
+<div class="fix" id="spot" role="dialog" aria-modal="true" aria-labelledby="spotTitle">
+  <div class="fix-box">
+    <h3 id="spotTitle">Name this spot</h3>
+    <div class="q-t" id="spotStatus"></div>
+    <div class="chips" id="spotChips" role="group" aria-labelledby="spotTitle"></div>
+    <label class="vh" for="spotName">Name for this place</label>
+    <input id="spotName" type="text" maxlength="30" placeholder="Or type a name, e.g. Lake house" autocomplete="off">
+    <p class="note" id="spotNote" role="status"></p>
+    <div class="row">
+      <button class="go" id="spotSave" type="button">Save this spot</button>
+      <button id="spotClose" type="button">Cancel</button>
+    </div>
+  </div>
+</div>
+
 <div class="fix" id="acct" role="dialog" aria-modal="true" aria-labelledby="acctTitle">
   <div class="fix-box">
     <h3 id="acctTitle">Account</h3>
     <div class="sub" id="acctWho"></div>
+    <div class="q-t" id="acctHere"></div>
+    <div class="q-t" id="acctPlacesT" hidden>Saved places. Tap one to remove it.</div>
+    <div class="chips" id="acctPlaces" role="group" aria-labelledby="acctPlacesT"></div>
     <div class="row">
       <button id="acctOut" type="button">Switch user</button>
       <button class="go" id="acctClose" type="button">Close</button>
@@ -783,10 +805,31 @@ function perText(d) {
   if (!sp || units === 1) return 'for ' + d.basis;
   return 'for ' + (sp.count > 1 ? sp.count + ' \u00D7 ' : '') + (sp.fraction !== 1 ? (FRACS.find(f => f[0] === sp.fraction) || ['', ''])[1] + ' of ' : '') + d.basis;
 }
-function usualPick(u) {
-  const s = servingOf(u.last, u.ref);
-  if (s && splitUnits(s.units)) return { e: u.last, ref: u.ref };
-  return u.ref ? { e: u.ref, ref: null } : { e: u.last, ref: null };
+function usualPick(u, place) {
+  /* the same food can differ from place to place: start from the last time it was eaten here, when there is one */
+  const last = (place && u.at && u.at[String(place).toLowerCase()]) || u.last;
+  const s = servingOf(last, u.ref);
+  if (s && splitUnits(s.units)) return { e: last, ref: u.ref };
+  if (last !== u.last && realBasis(last)) return { e: last, ref: null };
+  return u.ref && last === u.last ? { e: u.ref, ref: null } : { e: last, ref: null };
+}
+/* ---- places: where a food was eaten ---- */
+const PLACE_REACH = 150;   /* metres from a saved spot that still count as being there */
+function metersApart(a, b) {
+  const R = 6371000, r = x => x * Math.PI / 180, dLat = r(b.lat - a.lat), dLon = r(b.lon - a.lon);
+  const s = Math.sin(dLat / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)));
+}
+/* The saved place this position is at, or '' when it is not at any of them. */
+function placeFor(pos, places) {
+  if (!pos) return '';
+  let best = '', bestM = PLACE_REACH;
+  (Array.isArray(places) ? places : []).forEach(pl => {
+    if (!pl || !pl.name || !isFinite(pl.lat) || !isFinite(pl.lon)) return;
+    const m = metersApart(pos, pl);
+    if (m <= bestM) { best = String(pl.name); bestM = m; }
+  });
+  return best;
 }
 
 function usuals(history, max) {
@@ -795,19 +838,20 @@ function usuals(history, max) {
     const key = String(e.name || '').trim().toLowerCase();
     if (!key || e.type !== 'entry') return;
     const u = map.get(key);
-    if (u) { u.n++; if (!u.ref && realBasis(e)) u.ref = e; }
-    else map.set(key, { key, n: 1, last: e, ref: realBasis(e) ? e : null });
+    const pk = String(e.place || '').trim().toLowerCase();
+    if (u) { u.n++; if (!u.ref && realBasis(e)) u.ref = e; if (pk && !u.at[pk]) u.at[pk] = e; }
+    else { const at = {}; if (pk) at[pk] = e; map.set(key, { key, n: 1, last: e, ref: realBasis(e) ? e : null, at }); }
   });
   return Array.from(map.values()).sort((a, b) => b.n - a.n || num(b.last.at) - num(a.last.at)).slice(0, max);
 }
 
 /* Remember which picker answers were chosen, newest first, one per food and question. */
-function mergeAnswers(list, food, questions) {
+function mergeAnswers(list, food, questions, place) {
   const out = (Array.isArray(list) ? list : []).slice();
   questions.forEach(q => {
-    const rec = { food: String(food).slice(0, 70), q: q.prompt, a: q.options[q.sel].label };
-    const k = (rec.food + '|' + rec.q).toLowerCase();
-    const i = out.findIndex(x => (x.food + '|' + x.q).toLowerCase() === k);
+    const rec = { food: String(food).slice(0, 70), q: q.prompt, a: q.options[q.sel].label, place: String(place || '').slice(0, 60) };
+    const k = (rec.food + '|' + rec.q + '|' + rec.place).toLowerCase();
+    const i = out.findIndex(x => (x.food + '|' + x.q + '|' + (x.place || '')).toLowerCase() === k);
     if (i >= 0) out.splice(i, 1);
     out.unshift(rec);
   });
@@ -1050,22 +1094,26 @@ function buildPrompt(hint, now, hasPhoto, known) {
   if (us.length) {
     memory.push('', 'Foods this user has logged before, most frequent first:');
     const g = v => String(Math.round(num(v) * 10) / 10);
+    const hereKey = known && known.here ? String(known.here).toLowerCase() : '';
     us.forEach((u, i) => {
-      const e = u.last, sv = hasPhoto ? '' : servingText(servingOf(e, u.ref));
+      const e = (hereKey && u.at && u.at[hereKey]) || u.last, sv = hasPhoto ? '' : servingText(servingOf(e, u.ref));
       /* a described food may point back at one of these, so it gets the full numbers and when it was eaten */
       memory.push((i + 1) + '. ' + clean(e.name) + ' \u2014 ' + (hasPhoto ? Math.round(num(e.kcal)) + ' kcal'
         : (sv ? clean(sv) + ': ' : '') + Math.round(num(e.kcal)) + ' kcal, protein ' + g(e.p) + ' g, carbs ' + g(e.c) + ' g (fiber ' + g(e.fib) + ' g), fat ' + g(e.f) + ' g'
           + (num(e.alc) >= 0.5 ? ', alcohol ' + g(e.alc) + ' g' : '') + '; last eaten ' + clean(e.day) + ' at ' + clean(e.meal))
-        + ', logged ' + u.n + (u.n === 1 ? ' time' : ' times'));
+        + (e.place ? ', eaten at ' + clean(e.place) : ', place not recorded') + ', logged ' + u.n + (u.n === 1 ? ' time' : ' times'));
     });
+    memory.push(known && known.here ? 'The user is now at: ' + clean(known.here) + (known.hereKind === 'restaurant' ? ' (a restaurant).' : ' (one of their own saved places).')
+      : known && known.hereKnown ? 'The user is now somewhere that is not one of their saved places.' : 'Where the user is now is not known.');
+    memory.push('The same dish differs from place to place. A packaged or labelled product is the same everywhere. A restaurant dish is the same only at that restaurant. A home-made or mixed dish (a salad, a burger, a bowl) is the same only at the place it was eaten before. So treat a past food as a match for "usual" or "from" only when its place fits this rule; a salad from one place says little about a salad somewhere else.');
     memory.push('If this is clearly the same food in a similar amount as one of these, set "usual" to its number and ask at most 1 question. Otherwise set "usual" to null. Do not match on a loose resemblance.');
     if (!hasPhoto) memory.push((known.today ? 'Today is ' + clean(known.today) + '. ' : '')
       + 'If the description points back at something eaten before ("the salad from yesterday", "my usual tuna", "same as last time but double", "half of Sunday\'s rice", "that again with cheese"), find it in the list above by name, day or meal and work from that entry\'s numbers, scaled or adjusted to what is described now, instead of estimating from scratch. Then set "from" to its number and write basis as the amount now described. If nothing in the list fits, estimate as usual and leave "from" null. "from" and "usual" may both be set.');
   }
   if (ans.length) {
     memory.push('', 'Answers this user chose before:');
-    ans.forEach(a => memory.push('- ' + clean(a.food) + ' / ' + clean(a.q) + ' -> ' + clean(a.a)));
-    memory.push('When you ask a similar question about a similar food, include their past answer as an option, make it the default, and make the base numbers reflect it.');
+    ans.forEach(a => memory.push('- ' + clean(a.food) + (a.place ? ' (at ' + clean(a.place) + ')' : '') + ' / ' + clean(a.q) + ' -> ' + clean(a.a)));
+    memory.push('When you ask a similar question about a similar food, include their past answer as an option, make it the default, and make the base numbers reflect it. An answer given at one place carries over to another place only for a packaged product; for a prepared dish use it only at the same place.');
   }
   return [
     hasPhoto
@@ -1103,7 +1151,7 @@ function buildPrompt(hint, now, hasPhoto, known) {
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = { normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, servingOf, servingText, splitUnits, usualPick, withExtra, perText, cleanParts, partsNow, sourceInfo, checkedUrl, usdaLink, unitOf, adjustPrompt, applyAdjust, calcTargets, macroBreakdown, MACROS, netCarbs, manualDraft, nearest, parseLoose, metersBetween, scaleLines };
+  module.exports = { normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, servingOf, servingText, splitUnits, usualPick, withExtra, perText, cleanParts, partsNow, sourceInfo, checkedUrl, usdaLink, unitOf, adjustPrompt, applyAdjust, placeFor, metersApart, calcTargets, macroBreakdown, MACROS, netCarbs, manualDraft, nearest, parseLoose, metersBetween, scaleLines };
   return;
 }
 
@@ -1201,12 +1249,13 @@ const whole = x => String(Math.round(x));
 const state = { day: today(), entries: [], draft: null, alt: null, files: [], urls: [], hint: '', openMeal: null, loadSeq: 0, editing: null,
   history: [], answers: [], known: Promise.resolve(), profile: null, form: null,
   units: 'us', hand: {}, dishes: [], dishEdit: null,
+  places: [], here: '', herePos: null, hereAt: 0, hereP: null,
   near: [], nearAt: 0, nearPos: null, restP: null, restSure: false, restHint: '', email: '' };
 const nowMeal = () => mealForHour(new Date().getHours() + new Date().getMinutes() / 60);
 let ctl = null;
 
 const savePrefs = () => store.setPrefs({ type: 'prefs', answers: state.answers, profile: state.profile,
-  units: state.units, hand: state.hand, dishes: state.dishes });
+  units: state.units, hand: state.hand, dishes: state.dishes, places: state.places });
 function show(id) {
   ['signin', 'home', 'busy', 'result', 'meal', 'targets', 'measure'].forEach(v => $(v).classList.toggle('on', v === id));
 }
@@ -1303,6 +1352,7 @@ async function startReading(files, hint, from) {
     + ' (' + t.toLocaleDateString('en-US', { weekday: 'long' }) + ')';
   ctl = new AbortController();
   try {
+    await withTimeout(whereAmI(), 3500).catch(() => {});   /* so the reader knows where this is being eaten */
     /* restaurants count only when the reading was started from the Restaurant button */
     const near = state.editing || !state.restP ? [] : await withTimeout(Promise.resolve(state.restP), 9000).catch(() => []);
     const sure = state.restSure && near.length === 1;
@@ -1310,11 +1360,12 @@ async function startReading(files, hint, from) {
       : near.length ? 'Checking ' + near.length + (near.length === 1 ? ' restaurant' : ' restaurants') + ' nearby. This can take a minute or two.'
       : 'Usually 10 to 60 seconds.';
     const dishes = state.dishes.filter(x => x && x.name && num(x.diam) > 0).slice(0, 8);
-    const raw = await ai.read(files, hint, ctl.signal, { usuals: list, answers: state.answers, today: todayStr, near, sure, hand: state.hand, dishes });
+    const raw = await ai.read(files, hint, ctl.signal, { usuals: list, answers: state.answers, today: todayStr, near, sure, hand: state.hand, dishes,
+      here: sure ? near[0].name : state.here, hereKind: sure ? 'restaurant' : 'saved', hereKnown: !!state.herePos });
     const d = normalize(raw);
     d.refUrl = checkedUrl(d.refUrl, raw && raw._urls);   /* only a page the search really returned */
     const hit = near.find(n => n.name.toLowerCase() === d.place.trim().toLowerCase());
-    d.place = hit ? hit.name : '';
+    d.place = hit ? hit.name : (sure ? near[0].name : '');   /* a restaurant the user named is the place either way */
     if (raw && raw._searched && d.source === 'brand' && d.place) d.source = 'menu';
     if (d.error) return readFailed(d.error + (files.length ? ' Try another photo.' : ' Try describing it another way.'));
     if (!files.length && d.source === 'estimate') d.source = 'text';
@@ -1327,7 +1378,9 @@ async function startReading(files, hint, from) {
     state.alt = null; state.draft = d;
     if (!state.editing && d.usual >= 1 && d.usual <= list.length) {
       d.questions = d.questions.slice(0, 1);
-      state.alt = { usual: draftFrom(usualPick(list[d.usual - 1]).e, d.meal, usualPick(list[d.usual - 1]).ref), fresh: d };
+      const up = usualPick(list[d.usual - 1], d.place || state.here);
+      state.alt = { usual: draftFrom(up.e, d.meal, up.ref), fresh: d };
+      if (d.place) state.alt.usual.where = { name: d.place, kind: 'restaurant' };
       state.draft = state.alt.usual;
     }
     renderResult();
@@ -1436,6 +1489,7 @@ function renderResult() {
   }
   const mc = $('mealChips'); mc.textContent = '';
   MEALS.forEach(([id, label]) => mc.append(chip(label, d.meal === id, () => { d.meal = id; renderResult(); })));
+  renderWhere();
 }
 
 async function confirmDraft() {
@@ -1444,7 +1498,7 @@ async function confirmDraft() {
   const r1 = x => Math.round(x * 10) / 10;
   const entry = {
     id: 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
-    type: 'entry', day: state.day, meal: d.meal, at: Date.now(), place: d.place || '', scale: d.scale || 'none', dish: d.dishName || '',
+    type: 'entry', day: state.day, meal: d.meal, at: Date.now(), place: whereOf(d).name || '', placeKind: whereOf(d).kind || '', scale: d.scale || 'none', dish: d.dishName || '',
     name: d.name, source: d.source, basis: d.basis, fraction: d.fraction, count: d.count, serving: d.serving || '',
     kcal: r1(v.kcal), p: r1(v.p), c: r1(v.c), fib: r1(v.fib), fs: r1(v.fs), fi: r1(v.fi), f: r1(v.f), alc: r1(v.alc), sf: r1(v.sf), as: r1(v.as), low: r1(v.low), high: r1(v.high),
     why: d.why || '', refTerm: d.refTerm || '', refUrl: d.refUrl || '', lastDay: d.lastDay || '',
@@ -1459,7 +1513,8 @@ async function confirmDraft() {
       : { basis: d.basis, fraction: d.fraction, count: d.count };
     const upd = Object.assign({}, old, serv, { meal: d.meal, name: d.name, source: d.source,
       kcal: entry.kcal, p: entry.p, c: entry.c, fib: entry.fib, fs: entry.fs, fi: entry.fi, f: entry.f, alc: entry.alc, sf: entry.sf, as: entry.as, low: entry.low, high: entry.high, parts: entry.parts,
-      why: entry.why, refTerm: entry.refTerm, refUrl: entry.refUrl, lastDay: entry.lastDay });
+      why: entry.why, refTerm: entry.refTerm, refUrl: entry.refUrl, lastDay: entry.lastDay,
+      place: entry.place, placeKind: entry.placeKind });
     try {
       await store.save(upd);
       const swap = l => l.map(x => x.id === upd.id ? upd : x);
@@ -1475,7 +1530,7 @@ async function confirmDraft() {
     await store.save(entry);
     state.entries.push(entry); state.history.unshift(entry);
     if (d.questions.length) {
-      state.answers = mergeAnswers(state.answers, d.name, d.questions);
+      state.answers = mergeAnswers(state.answers, d.name, d.questions, whereOf(d).name);
       savePrefs().catch(() => {});
     }
     state.draft = null; state.alt = null; freeUrls();
@@ -1537,6 +1592,7 @@ function openEdit(e) {
     questions: [], fraction: 1, count: 1, meal: e.meal,
     why: e.why || '', refTerm: e.refTerm || '', refUrl: e.refUrl || '', lastDay: e.lastDay || '',
     unit: realBasis(e) ? { basis: String(e.basis), units: (num(e.fraction) || 1) * (num(e.count) || 1) } : null,
+    where: { name: e.place || '', kind: e.placeKind || (e.place ? 'restaurant' : '') },
     parts: Array.isArray(e.parts) ? e.parts : []
   };
   renderResult(); note('resNote', ''); show('result');
@@ -1681,6 +1737,75 @@ async function locate() {
   return list;
 }
 
+/* ----- where the user is: read quietly so each food can carry its place ----- */
+function whereAmI(fresh) {
+  if (!navigator.geolocation) return Promise.resolve('');
+  if (!fresh && state.herePos && Date.now() - state.hereAt < 180000) return Promise.resolve(state.here);
+  if (state.hereP) return state.hereP;
+  state.hereP = new Promise(res => navigator.geolocation.getCurrentPosition(
+    pos => { state.herePos = { lat: pos.coords.latitude, lon: pos.coords.longitude }; state.hereAt = Date.now(); res(); },
+    () => { if (Date.now() - state.hereAt > 600000) state.herePos = null; res(); },
+    { enableHighAccuracy: true, timeout: 7000, maximumAge: fresh ? 0 : 60000 }))
+    .then(() => { state.hereP = null; state.here = placeFor(state.herePos, state.places); return state.here; });
+  return state.hereP;
+}
+/* The place a food on the check screen belongs to: a restaurant it was looked up at, else the saved place the user is at. */
+function whereOf(d) {
+  if (d.where) return d.where;
+  d.where = d.place ? { name: d.place, kind: 'restaurant' } : { name: state.here || '', kind: state.here ? 'saved' : '' };
+  return d.where;
+}
+function renderWhere() {
+  const d = state.draft; if (!d) return;
+  const w = whereOf(d), box = $('whereChips'); box.textContent = '';
+  const set = (name, kind) => () => { d.where = { name, kind }; renderWhere(); };
+  const names = [];
+  if (d.place) names.push([d.place, 'restaurant']);
+  if (w.kind === 'restaurant' && w.name && w.name !== d.place) names.push([w.name, 'restaurant']);
+  state.places.forEach(pl => names.push([pl.name, 'saved']));
+  if (w.name && !names.some(n => n[0] === w.name)) names.push([w.name, w.kind || 'saved']);
+  names.forEach(([n, k]) => box.append(chip(n.slice(0, 20), w.name === n, set(n, k))));
+  box.append(chip('Elsewhere', !w.name, set('', '')));
+  box.append(chip('+ Name this spot', false, openSpot));
+}
+function openSpot() {
+  $('spotName').value = ''; note('spotNote', '');
+  const box = $('spotChips'); box.textContent = '';
+  ['Home', 'Work', 'Second home', 'Family'].filter(n => !state.places.some(pl => pl.name.toLowerCase() === n.toLowerCase()))
+    .forEach(n => box.append(chip(n, false, () => { $('spotName').value = n; })));
+  $('spotStatus').textContent = 'Saves where you are standing now under a name. Foods logged within 150 m of it get that name.';
+  $('spot').classList.add('on');
+}
+async function saveSpot() {
+  const name = $('spotName').value.replace(/\s+/g, ' ').trim().slice(0, 30);
+  if (!name) { $('spotName').focus(); return; }
+  note('spotNote', 'Finding where you are\u2026');
+  await whereAmI(true);
+  if (!state.herePos) { note('spotNote', 'Your location could not be read. Allow location for this site, then try again.', true); return; }
+  const before = state.places.slice();
+  state.places = state.places.filter(pl => pl.name.toLowerCase() !== name.toLowerCase()).concat([{ name, lat: state.herePos.lat, lon: state.herePos.lon }]).slice(-12);
+  try { await state.known; await savePrefs(); }
+  catch (e) { state.places = before; note('spotNote', 'That could not be saved. Try again.', true); return; }
+  state.here = placeFor(state.herePos, state.places);
+  if (state.draft) state.draft.where = { name, kind: 'saved' };
+  $('spot').classList.remove('on');
+  renderWhere(); renderAcctPlaces();
+}
+function renderAcctPlaces() {
+  const box = $('acctPlaces'); box.textContent = '';
+  $('acctHere').textContent = !navigator.geolocation ? 'This browser cannot read location.'
+    : !state.herePos ? 'Location has not been read. Allow location for this site so foods can carry their place.'
+    : state.here ? 'You are at ' + state.here + '.' : 'You are not at a saved place.';
+  $('acctPlacesT').hidden = !state.places.length;
+  state.places.forEach(pl => box.append(chip(pl.name.slice(0, 20) + ' \u00D7', false, async () => {
+    const before = state.places.slice();
+    state.places = state.places.filter(x => x !== pl);
+    try { await savePrefs(); } catch (e) { state.places = before; }
+    state.here = placeFor(state.herePos, state.places);
+    renderAcctPlaces();
+  })));
+}
+
 /* ----- the Restaurant sheet ----- */
 const rest = { found: [], sel: null, run: 0, finding: null, retry: false };
 function renderRest() {
@@ -1736,10 +1861,13 @@ function start(name, display) {
     state.units = prefs.units === 'metric' ? 'metric' : 'us';
     state.hand = prefs.hand && typeof prefs.hand === 'object' ? prefs.hand : {};
     state.dishes = Array.isArray(prefs.dishes) ? prefs.dishes : [];
+    state.places = (Array.isArray(prefs.places) ? prefs.places : []).filter(x => x && x.name && isFinite(x.lat) && isFinite(x.lon)).slice(0, 12);
+    state.here = placeFor(state.herePos, state.places);
     renderMeasureLine();
     renderHome();
   }).catch(() => {});
   loadDay();
+  whereAmI();
 }
 
 const labelKey = (el, input) => el.addEventListener('keydown', e => {
@@ -1748,7 +1876,7 @@ const labelKey = (el, input) => el.addEventListener('keydown', e => {
 labelKey($('shoot'), 'pick'); labelKey($('fixRetake'), 'pick'); labelKey($('restShoot'), 'pick');
 labelKey($('fixMore'), 'pickMore'); labelKey($('libShoot'), 'pickLib');
 
-const closeSheets = () => { ['fix', 'add', 'rest', 'macro', 'dish', 'acct'].forEach(id => $(id).classList.remove('on')); };
+const closeSheets = () => { ['fix', 'add', 'rest', 'macro', 'dish', 'acct', 'spot'].forEach(id => $(id).classList.remove('on')); };
 const picked = (id, max, then) => $(id).addEventListener('change', e => {
   const files = Array.from(e.target.files || []).slice(0, max);
   e.target.value = '';
@@ -1768,7 +1896,7 @@ async function openAdd() {
   const list = usuals(state.history, 40);   /* most often logged first */
   const box = $('recents'); box.textContent = '';
   list.forEach(u => {
-    const pick = usualPick(u);
+    const pick = usualPick(u, state.here);
     const b = chip('', false, () => {
       closeSheets(); freeUrls(); state.files = []; state.alt = null; state.editing = null;
       state.draft = draftFrom(pick.e, nowMeal(), pick.ref);
@@ -1869,6 +1997,7 @@ async function addOn(text) {
     const out = applyAdjust(d, await ai.ask(adjustPrompt(d, text, usuals(state.history, 40)), ctl.signal));
     if (out.ask) note('resNote', out.ask, true);
     else {
+      out.draft.where = whereOf(d);
       state.alt = null; state.draft = out.draft;
       renderResult();
       const after = compute(out.draft);
@@ -2004,6 +2133,12 @@ $('pickDish').addEventListener('change', async ev => {
 });
 labelKey($('dishShoot'), 'pickDish');
 
+/* ----- places ----- */
+$('spotSave').addEventListener('click', saveSpot);
+$('spotClose').addEventListener('click', () => $('spot').classList.remove('on'));
+$('spotName').addEventListener('keydown', e => { if (e.key === 'Enter') saveSpot(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && started) whereAmI(); });
+
 /* ----- Restaurant button ----- */
 $('shoot').addEventListener('click', noRest);          /* a plain photo never looks at restaurants */
 $('restOpen').addEventListener('click', openRest);
@@ -2046,6 +2181,7 @@ $('siGo').addEventListener('click', async () => {
 $('siName').addEventListener('keydown', e => { if (e.key === 'Enter') $('siGo').click(); });
 $('signOut').addEventListener('click', () => {
   $('acctWho').textContent = 'Using Plate Tally as ' + state.email;
+  renderAcctPlaces(); whereAmI().then(renderAcctPlaces);
   $('acct').classList.add('on');
 });
 $('acctClose').addEventListener('click', () => $('acct').classList.remove('on'));
