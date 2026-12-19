@@ -281,8 +281,9 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
   <section id="busy" class="view busy" aria-label="Reading photo">
     <div class="thumbs" id="thumbs"></div>
     <h2 class="title" id="busyTitle" style="font-size:28px">Reading your photo</h2>
-    <div class="bar" aria-hidden="true"><i></i></div>
-    <p class="note" id="busyNote">Usually 10 to 60 seconds.</p>
+    <div class="bar" id="busyBar" aria-hidden="true"><i></i></div>
+    <p class="note" id="busyNote" role="status">Usually 10 to 60 seconds.</p>
+    <button class="primary" id="retry" type="button" hidden>Try again</button>
     <button class="secondary" id="stop" type="button">Stop</button>
   </section>
 
@@ -568,6 +569,7 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
       <div class="q-t" id="usualsT">Your usual foods, most often first</div>
       <div class="chips" id="recents" role="group" aria-labelledby="usualsT"></div>
     </div>
+    <p class="note" id="addNote" role="status"></p>
     <label class="vh" for="desc">What it was</label>
     <input id="desc" type="text" maxlength="120" placeholder="What was it? e.g. 2 slices pepperoni pizza" autocomplete="off">
     <div class="row">
@@ -1278,8 +1280,9 @@ async function loadDay() {
 
 function freeUrls() { state.urls.forEach(u => URL.revokeObjectURL(u)); state.urls = []; }
 
-async function startReading(files, hint) {
-  state.files = files;
+async function startReading(files, hint, from) {
+  state.files = files; state.readFrom = from || (files.length ? 'photo' : 'add');
+  $('retry').hidden = true; $('stop').textContent = 'Stop'; $('busyBar').hidden = false;
   freeUrls();
   const box = $('thumbs'); box.textContent = '';
   files.forEach(f => {
@@ -1291,8 +1294,8 @@ async function startReading(files, hint) {
   $('busyNote').textContent = 'Usually 10 to 60 seconds.';
   show('busy');
   await ai.ready;
-  if (!ai.fn) return fail('Estimating is not available in this view. Open Plate Tally inside Claude.');
-  if (files.length && !ai.maxImages) return fail('This view cannot send photos to Claude.');
+  if (!ai.fn) return readFailed('Estimating is not available in this view. Open Plate Tally inside Claude.');
+  if (files.length && !ai.maxImages) return readFailed('This view cannot send photos to Claude.');
   await state.known;
   const list = usuals(state.history, files.length ? 15 : 60);   /* a description may point back at any past food */
   const t = new Date(), todayStr = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0')
@@ -1312,7 +1315,7 @@ async function startReading(files, hint) {
     const hit = near.find(n => n.name.toLowerCase() === d.place.trim().toLowerCase());
     d.place = hit ? hit.name : '';
     if (raw && raw._searched && d.source === 'brand' && d.place) d.source = 'menu';
-    if (d.error) return fail(d.error + (files.length ? ' Try another photo.' : ' Try describing it another way.'));
+    if (d.error) return readFailed(d.error + (files.length ? ' Try another photo.' : ' Try describing it another way.'));
     if (!files.length && d.source === 'estimate') d.source = 'text';
     /* worked out from a food logged before: say which one */
     const past = !files.length && d.from >= 1 && d.from <= list.length ? list[d.from - 1].last : null;
@@ -1334,11 +1337,33 @@ async function startReading(files, hint) {
       ? 'For a tighter estimate, retake with your finger beside the food.' : '');
     show('result');
   } catch (err) {
-    if (err && err.code === 'cancelled') { state.editing = null; show('home'); return; }
-    fail(copyFor(err));
+    readFailed(err && err.code === 'cancelled' ? '' : copyFor(err));
   }
 }
 function fail(msg) { state.editing = null; show('home'); note('homeNote', msg, true); }
+/* A reading that failed or was stopped goes back to where it was started, with what was entered still there. */
+function readFailed(msg) {
+  const from = state.readFrom;
+  if (from === 'fix' && state.draft) { show('result'); note('resNote', msg, !!msg); return; }
+  if (from === 'add') {
+    state.editing = null; show('home'); note('homeNote', '');
+    openAdd().then(() => { $('desc').value = state.hint || ''; note('addNote', msg ? msg + ' Your words are still here.' : '', !!msg); });
+    return;
+  }
+  if (from === 'rest') {
+    state.editing = null; show('home'); note('homeNote', '');
+    $('rest').classList.add('on');
+    if (msg) $('restStatus').textContent = msg + ' Your entry is still here.';
+    return;
+  }
+  if (msg && state.files.length) {          /* keep the photo on screen and offer another go */
+    $('busyTitle').textContent = 'That did not work';
+    $('busyNote').textContent = msg + ' Your photo is still here.';
+    $('busyBar').hidden = true; $('retry').hidden = false; $('stop').textContent = 'Cancel';
+    return;
+  }
+  if (msg) fail(msg); else { state.editing = null; show('home'); }
+}
 
 function chip(label, pressed, onTap) {
   const b = document.createElement('button');
@@ -1732,10 +1757,10 @@ const picked = (id, max, then) => $(id).addEventListener('change', e => {
 picked('pick', 1, files => { state.editing = null; state.fromLib = false; const hint = state.restHint; state.restHint = ''; startReading(files, hint); });
 /* a photo from the library was taken some other time and place: never a restaurant lookup */
 picked('pickLib', 3, files => { state.editing = null; state.fromLib = true; noRest(); startReading(files, ''); });
-picked('pickMore', 1, files => startReading(state.files.concat(files).slice(0, 3), state.hint));
+picked('pickMore', 1, files => startReading(state.files.concat(files).slice(0, 3), state.hint, 'fix'));
 
 async function openAdd() {
-  $('desc').value = '';
+  $('desc').value = ''; note('addNote', '');
   $('recentWrap').hidden = true;
   $('add').classList.add('on');
   await state.known;
@@ -1800,6 +1825,7 @@ $('addGo').addEventListener('click', () => {
   startReading([], text);
 });
 $('desc').addEventListener('keydown', e => { if (e.key === 'Enter') $('addGo').click(); });
+$('retry').addEventListener('click', () => startReading(state.files, state.hint, state.readFrom));
 $('stop').addEventListener('click', () => {
   if (ctl) ctl.abort();
   if (state.addingOn) return;   /* the add-on step returns to the check screen by itself */
@@ -1862,7 +1888,7 @@ $('fixGo').addEventListener('click', () => {
   const hint = $('hint').value.trim();
   if (!hint) { $('hint').focus(); return; }
   $('fix').classList.remove('on');
-  startReading(state.files, hint);
+  startReading(state.files, hint, 'fix');
 });
 $('hint').addEventListener('keydown', e => { if (e.key === 'Enter') $('fixGo').click(); });
 
@@ -1992,7 +2018,7 @@ $('restGo').addEventListener('click', () => {
   if (!text) { $('restDesc').focus(); return; }
   closeSheets(); state.editing = null; state.fromLib = false;
   state.restP = c.p; state.restSure = c.sure; state.restHint = '';
-  startReading([], text);
+  startReading([], text, 'rest');
 });
 $('restDesc').addEventListener('keydown', e => { if (e.key === 'Enter') $('restGo').click(); });
 
