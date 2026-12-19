@@ -1188,7 +1188,8 @@ function copyFor(err) {
     case 'daily_cap': return 'You have reached today\'s limit on readings. It resets at midnight UTC.';
     case 'not_allowed': return 'This name is not on the Plate Tally list any more.';
     case 'busy': return 'The AI service is busy. Wait a moment and try again.';
-    case 'invalid_json': case 'empty_completion': return 'The reading came back unclear. Try the photo again.';
+    case 'invalid_json': case 'empty_completion': return 'The reading came back unclear. Try again.';
+    case 'too_long': return 'The answer for that food was cut off. Try again, or describe it more simply.';
     default: return 'The reading was interrupted. Try again.';
   }
 }

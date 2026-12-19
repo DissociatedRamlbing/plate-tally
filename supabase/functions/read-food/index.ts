@@ -69,7 +69,7 @@ Deno.serve(async (req: Request) => {
 
   const payload: Record<string, unknown> = {
     model: MODEL,
-    max_tokens: 2000,
+    max_tokens: 6000, // a food with several ingredients and two questions needs well over 2000
     messages: [{ role: "user", content }],
   };
   // Restaurants within 150 m of the user: one web search per place, so Claude can look the item up at each.
@@ -120,6 +120,11 @@ Deno.serve(async (req: Request) => {
   });
   const text = blocks.slice(from).filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
   if (out.stop_reason === "refusal") return reply(422, { code: "refused" });
+  // A reply cut off part-way is not usable JSON: say so plainly instead of handing back half an answer.
+  if (out.stop_reason === "max_tokens") {
+    console.error("reply cut off at max_tokens, chars:", text.length);
+    return reply(502, { code: "too_long" });
+  }
   if (!text.trim()) return reply(502, { code: "empty_completion" });
   return reply(200, { text, searched, urls });
 });
