@@ -189,6 +189,10 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
 .m-none{color:var(--muted);font-size:13px;padding:5px 0}
 #home .macros > div,#home .limits > span{cursor:pointer}
 #rPer{text-align:right}
+#ask .sheet{flex:1;min-height:0}
+#ask .grow{flex:1;min-height:0;overflow:auto}
+#ask .dock .secondary{flex:none;white-space:normal;line-height:1.1;max-width:44%}
+#ask h2.food{margin:0}
 .why{font-size:13px;line-height:1.3;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden;overflow-wrap:anywhere}
 .ref{display:inline-block;margin-top:3px;font-size:13px;font-weight:600;color:var(--ink);text-decoration:underline;max-width:100%;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -288,6 +292,22 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
   </section>
 
   <!-- RESULT: check and confirm -->
+  <!-- ASK: the reader's questions, before the numbers are settled -->
+  <section id="ask" class="view" aria-label="A few questions">
+    <div class="sheet">
+      <h2 class="food" id="askName"></h2>
+      <div class="q-t" id="askRange"></div>
+      <div class="grow" id="askQs"></div>
+      <label class="vh" for="askMore">Anything else about it</label>
+      <input id="askMore" type="text" maxlength="120" placeholder="Anything else? (optional)" autocomplete="off">
+      <p class="note" id="askNote" role="status"></p>
+    </div>
+    <div class="dock">
+      <button class="secondary" id="askSkip" type="button">Skip, use best guess</button>
+      <button class="primary" id="askGo" type="button">Use my answers</button>
+    </div>
+  </section>
+
   <section id="result" class="view" aria-label="Check and confirm">
     <div class="sheet">
       <div class="r-head">
@@ -726,6 +746,10 @@ function normalize(raw) {
   return {
     name: String(raw.name || 'Food').slice(0, 70),
     parts: cleanParts(raw.parts, base),
+    ask: (Array.isArray(raw.ask) ? raw.ask : []).slice(0, 3).map(x => ({
+      q: String((x && x.q) || '').replace(/\s+/g, ' ').trim().slice(0, 80),
+      options: (Array.isArray(x && x.options) ? x.options : []).map(o => String(o == null ? '' : o).replace(/\s+/g, ' ').trim().slice(0, 26)).filter(Boolean).slice(0, 5)
+    })).filter(x => x.q && x.options.length >= 2),
     why: String(raw.why || '').replace(/\s+/g, ' ').trim().slice(0, 240),
     refTerm: String(raw.ref_term || '').replace(/\s+/g, ' ').trim().slice(0, 60),
     refUrl: /^https:\/\/[^\s"<>]+$/.test(String(raw.ref_url || '')) ? String(raw.ref_url).slice(0, 300) : '',
@@ -1086,6 +1110,32 @@ function totals(entries) {
   return t;
 }
 
+/* The back-and-forth so far, for the reader: what it asked, what the user picked, and how many rounds are left. */
+const MAX_ROUNDS = 4;
+function talkLines(known) {
+  const t = known && known.talk;
+  if (!t || !t.round) return '';
+  const clean = s => String(s == null ? '' : s).replace(/[\r\n"\\]/g, ' ').slice(0, 90);
+  const qa = (t.qa || []).map(x => '- ' + clean(x.q) + ' -> ' + clean(x.a)).join('\n');
+  return 'This is round ' + (t.round + 1) + ' of at most ' + MAX_ROUNDS + ' with the user about this same food.'
+    + (qa ? ' Their answers so far:\n' + qa : ' They gave no picker answers.')
+    + (t.more ? '\nThey also wrote: "' + clean(t.more) + '"' : '')
+    + '\nTreat these answers as facts and rework the numbers with them; an answer of "Not sure" means keep your best assumption and do not ask it again. low_kcal and high_kcal must now be narrower. Ask again only if 50 kcal or more of doubt remains, with new questions only.'
+    + (t.round + 1 >= MAX_ROUNDS ? ' This is the last round: set "ask" to [].' : '');
+}
+/* Remember what was answered about a food at a place, newest first. */
+function mergeTalk(list, food, qa, place) {
+  const out = (Array.isArray(list) ? list : []).slice();
+  (qa || []).filter(x => x && x.q && x.a && x.a !== 'Not sure').forEach(x => {
+    const rec = { food: String(food).slice(0, 70), q: String(x.q).slice(0, 80), a: String(x.a).slice(0, 40), place: String(place || '').slice(0, 60) };
+    const k = (rec.food + '|' + rec.q + '|' + rec.place).toLowerCase();
+    const i = out.findIndex(y => (y.food + '|' + y.q + '|' + (y.place || '')).toLowerCase() === k);
+    if (i >= 0) out.splice(i, 1);
+    out.unshift(rec);
+  });
+  return out.slice(0, 40);
+}
+
 function buildPrompt(hint, now, hasPhoto, known) {
   const said = (hint || '').replace(/["\\]/g, ' ');
   const clean = s => String(s == null ? '' : s).replace(/[\r\n"\\]/g, ' ').slice(0, 70);
@@ -1136,7 +1186,10 @@ function buildPrompt(hint, now, hasPhoto, known) {
     '',
     'kcal, protein_g, carbs_g, fiber_g, fat_g and alcohol_g cover the basis. carbs_g is total carbohydrate and already includes fiber_g, as on a US nutrition label. fiber_soluble_g and fiber_insoluble_g split fiber_g and must add up to it: use the split printed on the label when there is one, otherwise estimate it from the kind of food. saturated_fat_g is the saturated part of fat_g and added_sugar_g is the added-sugar part of carbs_g (sugars added in processing or preparation, not those naturally in fruit or milk): use the label when it lists them, otherwise estimate. Alcohol counts 7 kcal per gram and is not a carb. low_kcal and high_kcal give a plausible range for the basis; for "label" they equal kcal.',
     '',
-    'questions: at most 2, and only when the answer could change kcal by 50 or more (cooking fat, dressing, sauce, cheese, sugary or diet mixer, drink size). Never ask about amounts of vegetables or fruit. Never ask how much was eaten; the app asks that itself. Each question has a prompt under 40 characters and 2 to 5 options. Each option has a label under 18 characters, "mult" (multiplier applied to the base numbers) and "add" (amounts added on top, may be negative). "default" is the index of your best guess from the photo. The base numbers must already reflect the default option, so the default option has mult 1 and all-zero add.',
+    'questions: always an empty list. Use "ask" instead.',
+    '',
+    '"ask": this app can go back and forth with the user, so ask when asking would make the numbers better. When this is a prepared or mixed food and the things you cannot tell could together change kcal by 50 or more (raw or cooked weight, which cut or fat ratio, cheese, sauce or dressing, cooking fat, bun or bread, sugary or diet mixer, drink size), add up to 3 questions, the ones that narrow it most, like [{"q":"Is 1/2 lb the raw patty weight?","options":["Raw patty","Cooked patty","Whole burger","Not sure"]}]. Each "q" is under 60 characters. Each has 2 to 5 options, each under 22 characters, and the last option is always "Not sure". Still give your best estimate in the numbers now, and let low_kcal and high_kcal show how wide the doubt is. Set "ask" to [] for a single plain food with a stated amount, a packaged food with a readable label, a published brand or menu item, or when nothing left could move it by 50. Never ask about amounts of vegetables or fruit, never ask how much was eaten when the amount was stated, and never ask something already answered below.',
+    talkLines(known),
     '',
     'default_fraction is the share of the basis most likely eaten: 0.25, 0.33, 0.5, 0.67 or 1. Use 1 unless the photo shows otherwise.',
     '',
@@ -1147,12 +1200,12 @@ function buildPrompt(hint, now, hasPhoto, known) {
     hasPhoto ? '' : 'Because this is estimated from a description: when it has more than one ingredient or component, add a "parts" array with one entry per ingredient (at most 8), each like {"name":"1/2 avocado","kcal":120,"protein_g":1.5,"carbs_g":6,"fiber_g":5,"fat_g":11,"alcohol_g":0}. Put the amount in the name. Each part covers its share of the basis, and the parts must add up to the totals. A single food has no parts.',
     'Also add three keys that say where the numbers come from. "why": one or two plain sentences, at most 200 characters, naming the source and the amount it is per, for example "Nutrition Facts panel in the photo: 50 kcal per 1 oz serving, 2.5 servings." or "Standard reference values for nonfat milk, about 83 kcal per cup (USDA)." or "Published menu nutrition for a 6-inch turkey sub." Be honest: when the numbers come from your general knowledge of standard reference values and not from a label or a page you looked up, say "standard reference values" and do not name a page. "ref_term": a short food-database search term for the main food, such as "milk, nonfat" or the brand and product name. "ref_url": only when you used web search and took the numbers from a page it returned, that page\'s exact URL; otherwise null. Never write a URL from memory.',
     'Reply with only one JSON object in this shape:',
-    '{"name":"Grilled chicken salad","source":"estimate","basis":"the bowl shown","kcal":410,"protein_g":38,"carbs_g":14,"fiber_g":5,"fiber_soluble_g":1.5,"fiber_insoluble_g":3.5,"fat_g":22,"alcohol_g":0,"saturated_fat_g":4,"added_sugar_g":2,"low_kcal":340,"high_kcal":520,"default_fraction":1,"serving_size":null,"servings_per_package":null,"basis_servings":null,"usual":null,"place":null,"dish":null,"scale":"none","questions":[{"prompt":"Dressing?","default":1,"options":[{"label":"None","mult":1,"add":{"kcal":-120,"protein_g":0,"carbs_g":-2,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":-13,"alcohol_g":0}},{"label":"Vinaigrette","mult":1,"add":{"kcal":0,"protein_g":0,"carbs_g":0,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":0,"alcohol_g":0}},{"label":"Ranch","mult":1,"add":{"kcal":60,"protein_g":0,"carbs_g":1,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":7,"alcohol_g":0}}]}]}'
+    '{"name":"Grilled chicken salad","source":"estimate","basis":"the bowl shown","kcal":410,"protein_g":38,"carbs_g":14,"fiber_g":5,"fiber_soluble_g":1.5,"fiber_insoluble_g":3.5,"fat_g":22,"alcohol_g":0,"saturated_fat_g":4,"added_sugar_g":2,"low_kcal":340,"high_kcal":520,"default_fraction":1,"serving_size":null,"servings_per_package":null,"basis_servings":null,"usual":null,"place":null,"dish":null,"scale":"none","questions":[],"ask":[{"q":"Which dressing?","options":["None","Vinaigrette","Ranch or creamy","Not sure"]}]}'
   ].filter(l => l !== '').join('\n');
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = { normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, servingOf, servingText, splitUnits, usualPick, withExtra, perText, cleanParts, partsNow, sourceInfo, checkedUrl, usdaLink, unitOf, adjustPrompt, applyAdjust, placeFor, metersApart, calcTargets, macroBreakdown, MACROS, netCarbs, manualDraft, nearest, parseLoose, metersBetween, scaleLines };
+  module.exports = { normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, servingOf, servingText, splitUnits, usualPick, withExtra, perText, cleanParts, partsNow, sourceInfo, checkedUrl, usdaLink, unitOf, adjustPrompt, applyAdjust, talkLines, mergeTalk, placeFor, metersApart, calcTargets, macroBreakdown, MACROS, netCarbs, manualDraft, nearest, parseLoose, metersBetween, scaleLines };
   return;
 }
 
@@ -1260,7 +1313,7 @@ let ctl = null;
 const savePrefs = () => store.setPrefs({ type: 'prefs', answers: state.answers, profile: state.profile,
   units: state.units, hand: state.hand, dishes: state.dishes, places: state.places });
 function show(id) {
-  ['signin', 'home', 'busy', 'result', 'meal', 'targets', 'measure'].forEach(v => $(v).classList.toggle('on', v === id));
+  ['signin', 'home', 'busy', 'ask', 'result', 'meal', 'targets', 'measure'].forEach(v => $(v).classList.toggle('on', v === id));
 }
 function note(id, text, bad) { const n = $(id); n.textContent = text || ''; n.classList.toggle('bad', !!bad); }
 
@@ -1333,7 +1386,8 @@ async function loadDay() {
 
 function freeUrls() { state.urls.forEach(u => URL.revokeObjectURL(u)); state.urls = []; }
 
-async function startReading(files, hint, from) {
+async function startReading(files, hint, from, talk) {
+  state.talk = talk || null;   /* set only while answers are going back to the reader */
   state.files = files; state.readFrom = from || (files.length ? 'photo' : 'add');
   $('retry').hidden = true; $('stop').textContent = 'Stop'; $('busyBar').hidden = false;
   freeUrls();
@@ -1343,7 +1397,7 @@ async function startReading(files, hint, from) {
     const img = document.createElement('img'); img.alt = ''; img.src = u; box.append(img);
   });
   state.hint = hint;
-  $('busyTitle').textContent = files.length ? 'Reading your photo' : 'Working it out';
+  $('busyTitle').textContent = state.talk ? 'Working with your answers' : files.length ? 'Reading your photo' : 'Working it out';
   $('busyNote').textContent = 'Usually 10 to 60 seconds.';
   show('busy');
   await ai.ready;
@@ -1364,7 +1418,7 @@ async function startReading(files, hint, from) {
       : 'Usually 10 to 60 seconds.';
     const dishes = state.dishes.filter(x => x && x.name && num(x.diam) > 0).slice(0, 8);
     const raw = await ai.read(files, hint, ctl.signal, { usuals: list, answers: state.answers, today: todayStr, near, sure, hand: state.hand, dishes,
-      here: sure ? near[0].name : state.here, hereKind: sure ? 'restaurant' : 'saved', hereKnown: !!state.herePos });
+      here: sure ? near[0].name : state.here, hereKind: sure ? 'restaurant' : 'saved', hereKnown: !!state.herePos, talk: state.talk });
     const d = normalize(raw);
     d.refUrl = checkedUrl(d.refUrl, raw && raw._urls);   /* only a page the search really returned */
     const hit = near.find(n => n.name.toLowerCase() === d.place.trim().toLowerCase());
@@ -1386,9 +1440,15 @@ async function startReading(files, hint, from) {
       if (d.place) state.alt.usual.where = { name: d.place, kind: 'restaurant' };
       state.draft = state.alt.usual;
     }
+    /* the reader wants to ask first: show its questions with the best guess so far */
+    const t = state.talk, round = t ? t.round : 0;
+    d.talk = { round, qa: t ? t.qa : [], first: t ? t.first : { low: d.low, high: d.high, kcal: d.base.kcal } };
+    if (state.draft === d && d.ask.length && round < MAX_ROUNDS - 1) { state.talk = null; return showAsk(d); }
+    state.talk = null;
     renderResult();
     const hasHand = ['index', 'width', 'thumb', 'span'].some(k => num(state.hand[k]) > 0);
-    note('resNote', past && state.draft === d
+    note('resNote', t && state.draft === d ? narrowedNote(d)
+      : past && state.draft === d
       ? 'Based on your ' + String(past.name).slice(0, 40) + ' from ' + new Date(past.day + 'T12:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) + ' (' + Math.round(num(past.kcal)) + ' cal).'
       : files.length && d.source === 'estimate' && d.scale === 'none' && hasHand && state.draft === d
       ? 'For a tighter estimate, retake with your finger beside the food.' : '');
@@ -1398,9 +1458,48 @@ async function startReading(files, hint, from) {
   }
 }
 function fail(msg) { state.editing = null; show('home'); note('homeNote', msg, true); }
+/* ----- the question rounds ----- */
+const rangeText = (lo, hi) => whole(lo) + ' to ' + whole(hi);
+function narrowedNote(d) {
+  const f = d.talk && d.talk.first; if (!f) return '';
+  const v = compute(d);
+  return 'With your answers: ' + whole(v.kcal) + ' calories, likely ' + rangeText(v.low, v.high) + '. Before them it was ' + rangeText(f.low, f.high) + '.';
+}
+function showAsk(d) {
+  const v = compute(d);
+  $('askName').textContent = d.name;
+  $('askRange').textContent = (d.talk.round ? 'Getting closer: ' : 'Best guess so far: ') + whole(v.kcal) + ' calories, likely ' + rangeText(v.low, v.high)
+    + '. ' + (d.ask.length === 1 ? 'One answer' : 'A few answers') + ' would narrow it. Round ' + (d.talk.round + 1) + ' of up to ' + MAX_ROUNDS + '.';
+  $('askMore').value = ''; note('askNote', '');
+  d.picked = d.ask.map(() => -1);
+  const box = $('askQs'); box.textContent = '';
+  d.ask.forEach((q, qi) => {
+    const wrap = document.createElement('div'); wrap.className = 'q';
+    const t = document.createElement('div'); t.className = 'q-t'; t.textContent = q.q;
+    const chips = document.createElement('div'); chips.className = 'chips'; chips.setAttribute('role', 'group'); chips.setAttribute('aria-label', q.q);
+    const draw = () => { chips.textContent = ''; q.options.forEach((o, oi) => chips.append(chip(o, d.picked[qi] === oi, () => { d.picked[qi] = d.picked[qi] === oi ? -1 : oi; draw(); }))); };
+    draw(); wrap.append(t, chips); box.append(wrap);
+  });
+  show('ask');
+}
+function askSkip() {
+  const d = state.draft; if (!d) return;
+  renderResult(); note('resNote', d.talk && d.talk.round ? narrowedNote(d) : 'This is the best guess without your answers. Use Not right to say more.'); show('result');
+}
+function askGo() {
+  const d = state.draft; if (!d || !d.ask) return;
+  const qa = d.ask.map((q, i) => d.picked[i] >= 0 ? { q: q.q, a: q.options[d.picked[i]] } : null).filter(Boolean);
+  const more = $('askMore').value.trim();
+  if (!qa.length && !more) { note('askNote', 'Pick an answer or type something, or skip.', true); return; }
+  startReading(state.files, state.hint, state.readFrom,
+    { round: d.talk.round + 1, qa: d.talk.qa.concat(qa), more, first: d.talk.first });
+}
+
 /* A reading that failed or was stopped goes back to where it was started, with what was entered still there. */
 function readFailed(msg) {
   const from = state.readFrom;
+  /* part-way through the questions: back to them, with the best guess and the answers still there */
+  if (state.talk && state.draft && state.draft.ask) { state.talk = null; show('ask'); note('askNote', msg || 'Stopped. Your answers are still here.', !!msg); return; }
   if (from === 'fix' && state.draft) { show('result'); note('resNote', msg, !!msg); return; }
   if (from === 'add') {
     state.editing = null; show('home'); note('homeNote', '');
@@ -1532,8 +1631,9 @@ async function confirmDraft() {
   try {
     await store.save(entry);
     state.entries.push(entry); state.history.unshift(entry);
-    if (d.questions.length) {
-      state.answers = mergeAnswers(state.answers, d.name, d.questions, whereOf(d).name);
+    if (d.questions.length || (d.talk && d.talk.qa.length)) {
+      if (d.questions.length) state.answers = mergeAnswers(state.answers, d.name, d.questions, whereOf(d).name);
+      if (d.talk) state.answers = mergeTalk(state.answers, d.name, d.talk.qa, whereOf(d).name);
       savePrefs().catch(() => {});
     }
     state.draft = null; state.alt = null; freeUrls();
@@ -1976,6 +2076,9 @@ $('addGo').addEventListener('click', () => {
 });
 $('desc').addEventListener('keydown', e => { if (e.key === 'Enter') $('addGo').click(); });
 $('retry').addEventListener('click', () => startReading(state.files, state.hint, state.readFrom));
+$('askSkip').addEventListener('click', askSkip);
+$('askGo').addEventListener('click', askGo);
+$('askMore').addEventListener('keydown', e => { if (e.key === 'Enter') askGo(); });
 $('stop').addEventListener('click', () => {
   if (ctl) ctl.abort();
   if (state.addingOn) return;   /* the add-on step returns to the check screen by itself */
