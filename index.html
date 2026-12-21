@@ -1070,6 +1070,7 @@ function adjustPrompt(d, text, past) {
     '1. The note says how much they really had (grams, ounces, cups, pieces, a fraction, "double", "only half"), and the unit size is known: {"kind":"amount","units":0.684,"basis":"130 g","note":"130 g of a 190 g serving"} where "units" is the total number of units they had as a decimal, and "basis" is that amount in a few words.',
     '2. The note adds something eaten with it (a dressing, sauce, topping, side): {"kind":"add","extra":{"name":"Ranch dressing, 2 tbsp","kcal":140,"protein_g":0,"carbs_g":2,"fiber_g":0,"fat_g":14,"alcohol_g":0,"saturated_fat_g":2,"added_sugar_g":1},"note":"..."} with numbers for the whole amount added.',
     '3. Anything else: the note corrects what the food is, removes or swaps an ingredient, changes how it was cooked, gives an amount when the unit size is not known, or combines several changes: {"kind":"replace","food":{"name":"...","basis":"the amount actually eaten, in a few words","kcal":0,"protein_g":0,"carbs_g":0,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":0,"alcohol_g":0,"saturated_fat_g":0,"added_sugar_g":0,"low_kcal":0,"high_kcal":0,"why":"one sentence on where the numbers come from","parts":null},"note":"..."} with numbers for the whole amount actually eaten, changed only as far as the note requires. Use "parts" (as an array of {"name","kcal","protein_g","carbs_g","fiber_g","fat_g","alcohol_g"}) only when the food has several ingredients.',
+    'If the note names a restaurant, chain or brand that the food came from and you can search the web, look up that place\'s own published nutrition for each item and answer with kind "replace", adding to "food": "place" (the name as the user wrote it), "source":"brand", and "ref_url" (the page you used, or null). Say in "why" which items you found and which you had to estimate.',
     '4. You cannot tell what they mean: {"kind":"unclear","note":"a short question to ask them"}.',
     '"note" is one short sentence, at most 100 characters, saying what you did. An unclear unit such as "tsb" is a reason to answer "unclear", not to guess.'
   ].filter(Boolean).join('\n');
@@ -1096,7 +1097,7 @@ function applyAdjust(d, r) {
     const nd = normalize(Object.assign({ source: 'estimate' }, r.food, { questions: [] }));
     if (nd.error) return { ask: said || nd.error };
     nd.source = 'text';   /* corrected from a typed note, so no longer straight off a label or a photo */
-    nd.fraction = 1; nd.count = 1; nd.meal = d.meal; nd.refUrl = ''; nd.lastDay = '';
+    nd.fraction = 1; nd.count = 1; nd.meal = d.meal; nd.lastDay = '';   /* the caller checks nd.refUrl and nd.place */
     if (!nd.refTerm) nd.refTerm = d.refTerm || '';
     return { said, draft: nd };
   }
@@ -1173,7 +1174,8 @@ function buildPrompt(hint, now, hasPhoto, known) {
       : 'You are the estimating step of a calorie and macro tracking app. There is no photo. The user describes ONE thing they ate or drank: "' + said + '". Never use source "label". Use "brand" for a named chain or brand item, otherwise "estimate" with a typical portion, and set basis to the amount described.',
     'Local time: ' + now + '.',
     hasPhoto && said ? 'The user says: "' + said + '". Trust this over your own reading of the photo.' : '',
-    known && known.near && known.near.length && known.sure
+    !(known && known.near && known.near.length) ? 'You can search the web, but only do so when the user names a restaurant, chain or brand (in their words above, or plainly readable in the photo, such as on a bag, cup or box) and there is no nutrition label to read. Then look up that place\'s or maker\'s own published nutrition for each item you can see or that they describe, and use those numbers: source "brand", "place" set to the restaurant\'s name as the user wrote it, "why" saying which items you found and which you had to estimate, and "ref_url" the page you used. A plate with several items from one restaurant is looked up item by item and listed in "parts". For plain home food, generic food and anything with a readable label, do not search.'
+    : known.sure
       ? 'Location: the user says this was ordered at ' + clean(known.near[0].name) + (known.near[0].kind ? ' (' + clean(known.near[0].kind) + ')' : '')
       + '. If you can search the web, look this item up on that place\'s menu and official nutrition before you decide. Set "place" to that name exactly as written here. When that place publishes nutrition, use source "brand" with the published numbers for that exact item and size. If nothing is published, use the place and its menu to sharpen an "estimate".'
     : known && known.near && known.near.length ? 'Location: right now the user is within 150 m of these places that serve food, closest first: '
@@ -1271,10 +1273,11 @@ const ai = {
     if (out && typeof out === 'object') { out._searched = !!body.searched; out._urls = Array.isArray(body.urls) ? body.urls : []; }
     return out;
   },
-  ask(prompt, signal) { return this.call(prompt, [], signal, 0); },
+  ask(prompt, signal) { return this.call(prompt, [], signal, 3); },
   read(files, hint, signal, known) {
     const now = new Date().toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-    return this.call(buildPrompt(hint, now, files.length > 0, known), files, signal, known && known.near && known.near.length ? (known.sure ? 3 : known.near.length) : 0);
+    /* always able to search, at most 3 times: the prompt says when (a named restaurant or brand, no label) */
+    return this.call(buildPrompt(hint, now, files.length > 0, known), files, signal, known && known.near && known.near.length && !known.sure ? Math.max(3, known.near.length) : 3);
   }
 };
 
@@ -1424,7 +1427,12 @@ async function startReading(files, hint, from, talk) {
     const d = normalize(raw);
     d.refUrl = checkedUrl(d.refUrl, raw && raw._urls);   /* only a page the search really returned */
     const hit = near.find(n => n.name.toLowerCase() === d.place.trim().toLowerCase());
-    d.place = hit ? hit.name : (sure ? near[0].name : '');   /* a restaurant the user named is the place either way */
+    const said = [hint, state.talk && state.talk.more, state.talk ? state.talk.qa.map(x => x.a).join(' ') : ''].join(' ').toLowerCase();
+    const named = d.place.trim().slice(0, 60);
+    /* a restaurant counts when it was looked up nearby, picked by the user, named in the user's own words,
+       or read off the photo and then really searched for */
+    d.place = hit ? hit.name : sure ? near[0].name
+      : named && (said.includes(named.toLowerCase()) || (files.length && raw && raw._searched)) ? named : '';
     if (raw && raw._searched && d.source === 'brand' && d.place) d.source = 'menu';
     if (d.error) return readFailed(d.error + (files.length ? ' Try another photo.' : ' Try describing it another way.'));
     if (!files.length && d.source === 'estimate') d.source = 'text';
@@ -2123,10 +2131,17 @@ async function addOn(text) {
   show('busy');
   try {
     const before = compute(d);
-    const out = applyAdjust(d, await ai.ask(adjustPrompt(d, text, usuals(state.history, 40)), ctl.signal));
+    const r = await ai.ask(adjustPrompt(d, text, usuals(state.history, 40)), ctl.signal);
+    const out = applyAdjust(d, r);
+    if (out.draft && r && r.kind === 'replace') {
+      const nd = out.draft, named = String(nd.place || '').trim().slice(0, 60);
+      nd.refUrl = checkedUrl(nd.refUrl, r._urls);            /* only a page the search really returned */
+      nd.place = named && text.toLowerCase().includes(named.toLowerCase()) ? named : '';
+      if (nd.place) { nd.where = { name: nd.place, kind: 'restaurant' }; if (r._searched) nd.source = 'menu'; }
+    }
     if (out.ask) note('resNote', out.ask, true);
     else {
-      out.draft.where = whereOf(d);
+      if (!out.draft.where) out.draft.where = whereOf(d);
       state.alt = null; state.draft = out.draft;
       renderResult();
       const after = compute(out.draft);
