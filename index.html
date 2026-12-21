@@ -1155,6 +1155,7 @@ function buildPrompt(hint, now, hasPhoto, known) {
         + (e.place ? ', eaten at ' + clean(e.place) : ', place not recorded') + ', logged ' + u.n + (u.n === 1 ? ' time' : ' times'));
     });
     memory.push(known && known.here ? 'The user is now at: ' + clean(known.here) + (known.hereKind === 'restaurant' ? ' (a restaurant).' : ' (one of their own saved places).')
+      : known && known.pastDay ? 'This food is being added to an earlier day, so where it was eaten is not known. Do not assume it was at the user\'s current place.'
       : known && known.hereKnown ? 'The user is now somewhere that is not one of their saved places.' : 'Where the user is now is not known.');
     memory.push('The same dish differs from place to place. A packaged or labelled product is the same everywhere. A restaurant dish is the same only at that restaurant. A home-made or mixed dish (a salad, a burger, a bowl) is the same only at the place it was eaten before. So treat a past food as a match for "usual" or "from" only when its place fits this rule; a salad from one place says little about a salad somewhere else.');
     memory.push('If this is clearly the same food in a similar amount as one of these, set "usual" to its number and ask at most 1 question. Otherwise set "usual" to null. Do not match on a loose resemblance.');
@@ -1418,7 +1419,8 @@ async function startReading(files, hint, from, talk) {
       : 'Usually 10 to 60 seconds.';
     const dishes = state.dishes.filter(x => x && x.name && num(x.diam) > 0).slice(0, 8);
     const raw = await ai.read(files, hint, ctl.signal, { usuals: list, answers: state.answers, today: todayStr, near, sure, hand: state.hand, dishes,
-      here: sure ? near[0].name : state.here, hereKind: sure ? 'restaurant' : 'saved', hereKnown: !!state.herePos, talk: state.talk });
+      here: sure ? near[0].name : hereNow(), hereKind: sure ? 'restaurant' : 'saved', hereKnown: !!state.herePos && state.day === today(),
+      pastDay: state.day !== today(), talk: state.talk });
     const d = normalize(raw);
     d.refUrl = checkedUrl(d.refUrl, raw && raw._urls);   /* only a page the search really returned */
     const hit = near.find(n => n.name.toLowerCase() === d.place.trim().toLowerCase());
@@ -1435,7 +1437,7 @@ async function startReading(files, hint, from, talk) {
     state.alt = null; state.draft = d;
     if (!state.editing && d.usual >= 1 && d.usual <= list.length) {
       d.questions = d.questions.slice(0, 1);
-      const up = usualPick(list[d.usual - 1], d.place || state.here);
+      const up = usualPick(list[d.usual - 1], d.place || hereNow());
       state.alt = { usual: draftFrom(up.e, d.meal, up.ref), fresh: d };
       if (d.place) state.alt.usual.where = { name: d.place, kind: 'restaurant' };
       state.draft = state.alt.usual;
@@ -1867,10 +1869,13 @@ function whereAmI(fresh) {
     .then(() => { state.hereP = null; state.here = placeFor(state.herePos, state.places); return state.here; });
   return state.hereP;
 }
+/* The saved place the user is at now, for foods being added to today. A food added to an earlier day was
+   eaten some other time, so where the phone is now says nothing about it. */
+const hereNow = () => state.day === today() ? state.here : '';
 /* The place a food on the check screen belongs to: a restaurant it was looked up at, else the saved place the user is at. */
 function whereOf(d) {
   if (d.where) return d.where;
-  d.where = d.place ? { name: d.place, kind: 'restaurant' } : { name: state.here || '', kind: state.here ? 'saved' : '' };
+  d.where = d.place ? { name: d.place, kind: 'restaurant' } : { name: hereNow() || '', kind: hereNow() ? 'saved' : '' };
   return d.where;
 }
 function renderWhere() {
@@ -2017,7 +2022,7 @@ async function openAdd() {
   const list = usuals(state.history, 40);   /* most often logged first */
   const box = $('recents'); box.textContent = '';
   list.forEach(u => {
-    const pick = usualPick(u, state.here);
+    const pick = usualPick(u, hereNow());
     const b = chip('', false, () => {
       closeSheets(); freeUrls(); state.files = []; state.alt = null; state.editing = null;
       state.draft = draftFrom(pick.e, nowMeal(), pick.ref);
