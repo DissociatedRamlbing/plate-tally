@@ -46,3 +46,9 @@ user is and where each past food was eaten, so a home salad is not mistaken for 
 Restaurant lookup: the `near-food` function asks Google Places (New) Nearby Search with the `GOOGLE_PLACES_KEY`
 secret. It stops at 200 lookups a day for everyone together and returns the running count; the app warns from
 160 and falls back to the free OpenStreetMap servers when Google cannot be reached.
+
+No connection: a new entry first checks that the server answers. If it does not, a photo or description is
+kept on the phone (IndexedDB) and a food whose numbers are already known is kept in localStorage and counted in
+the totals there. When the day's log next loads, or the next entry is started, the finished ones are sent and
+the others are read oldest first, each through its normal check screen, with its original time, meal and place.
+`sw.js` keeps a copy of the page so the app can open with no connection.

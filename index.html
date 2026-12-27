@@ -268,6 +268,7 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
       <ul class="meals" id="meals"></ul>
     </div>
     <p class="note" id="homeNote" role="status"></p>
+    <button class="goal" id="pendLine" type="button" style="align-self:center" hidden></button>
     <button class="goal" id="measureLine" type="button" style="align-self:center">Set up my hand and dishes &#8250;</button>
     <div class="dock">
       <button class="secondary" id="addOpen" type="button">Add by name</button>
@@ -288,6 +289,7 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
     <div class="bar" id="busyBar" aria-hidden="true"><i></i></div>
     <p class="note" id="busyNote" role="status">Usually 10 to 60 seconds.</p>
     <button class="primary" id="retry" type="button" hidden>Try again</button>
+    <button class="secondary" id="pendDrop" type="button" hidden>Discard this saved entry</button>
     <button class="secondary" id="stop" type="button">Stop</button>
   </section>
 
@@ -1377,14 +1379,18 @@ async function loadDay() {
   try {
     const list = await store.listDay(state.day);
     if (seq !== state.loadSeq) return;
-    state.entries = list.sort((a, b) => num(a.at) - num(b.at));
+    const mine = unsaved.all().filter(e => e.day === state.day && !list.some(x => x.id === e.id));
+    state.entries = list.concat(mine).sort((a, b) => num(a.at) - num(b.at));
     renderHome();
     note('homeNote', store.local ? 'Saved on this device only.'
-      : (list.length ? '' : 'Nothing logged yet. Photograph the food, its label, or the menu.'));
+      : (state.entries.length ? '' : 'Nothing logged yet. Photograph the food, its label, or the menu.'));
+    /* the log loaded, so the server is reachable: on opening or returning, catch up on what was kept */
+    if (state.wantCatchUp) { state.wantCatchUp = false; catchUp(); }
   } catch (e) {
     if (seq !== state.loadSeq) return;
-    state.entries = []; renderHome();
-    note('homeNote', 'Your saved log cannot be reached right now. New items may not save.', true);
+    state.entries = unsaved.all().filter(e => e.day === state.day).sort((a, b) => num(a.at) - num(b.at)); renderHome();
+    note('homeNote', 'No connection. Showing only what is saved on this phone; new entries will be kept until it returns.', true);
+    refreshPendLine();
   }
 }
 
@@ -1393,7 +1399,7 @@ function freeUrls() { state.urls.forEach(u => URL.revokeObjectURL(u)); state.url
 async function startReading(files, hint, from, talk) {
   state.talk = talk || null;   /* set only while answers are going back to the reader */
   state.files = files; state.readFrom = from || (files.length ? 'photo' : 'add');
-  $('retry').hidden = true; $('stop').textContent = 'Stop'; $('busyBar').hidden = false;
+  $('retry').hidden = true; $('pendDrop').hidden = true; $('stop').textContent = 'Stop'; $('busyBar').hidden = false;
   freeUrls();
   const box = $('thumbs'); box.textContent = '';
   files.forEach(f => {
@@ -1403,7 +1409,20 @@ async function startReading(files, hint, from, talk) {
   state.hint = hint;
   $('busyTitle').textContent = state.talk ? 'Working with your answers' : files.length ? 'Reading your photo' : 'Working it out';
   $('busyNote').textContent = 'Usually 10 to 60 seconds.';
+  if (state.pendItem) $('busyTitle').textContent = 'Reading a saved entry' + (state.pendLeft > 1 ? ' (' + state.pendLeft + ' waiting)' : '');
   show('busy');
+  /* a new entry checks the connection first. With none, it is kept on this phone. With one, anything
+     kept earlier goes first, so entries are read in the order they were made. */
+  if (!talk && from !== 'fix' && !state.editing && !state.pendItem) {
+    const up = await online(), waiting = up ? (await pend.all()).length : 0;
+    if (!up || waiting) {
+      await keepForLater(files, hint, from);
+      noRest(); freeUrls(); state.files = [];
+      if (!up) { state.draft = null; show('home'); note('homeNote', NO_CONN); refreshPendLine(); return; }
+      await sendUnsaved();
+      return runPending();
+    }
+  }
   await ai.ready;
   if (!ai.fn) return readFailed('Estimating is not available in this view. Open Plate Tally inside Claude.');
   if (files.length && !ai.maxImages) return readFailed('This view cannot send photos to Claude.');
@@ -1441,7 +1460,9 @@ async function startReading(files, hint, from, talk) {
     if (past && d.source === 'text') d.source = 'past';
     d.dishName = d.dish >= 1 && d.dish <= dishes.length ? dishes[d.dish - 1].name : '';
     if (d.scale === 'dish' && !d.dishName) d.scale = 'none';
-    d.meal = state.editing && state.draft ? state.draft.meal : nowMeal();
+    d.meal = state.editing && state.draft ? state.draft.meal : state.pendItem ? state.pendItem.meal : nowMeal();
+    /* an entry kept from earlier belongs to where it was made, not to where the phone is now */
+    if (state.pendItem && !d.place) d.where = { name: state.pendItem.where || '', kind: state.pendItem.where ? 'saved' : '' };
     state.alt = null; state.draft = d;
     if (!state.editing && d.usual >= 1 && d.usual <= list.length) {
       d.questions = d.questions.slice(0, 1);
@@ -1508,6 +1529,21 @@ function askGo() {
 /* A reading that failed or was stopped goes back to where it was started, with what was entered still there. */
 function readFailed(msg) {
   const from = state.readFrom;
+  /* an entry kept from earlier could not be read now: leave it waiting and stop the walk-through */
+  if (state.pendItem && !(state.talk && state.draft && state.draft.ask)) {
+    if (msg) {
+      /* stay on this entry: try it again, discard it, or leave it for later. Otherwise one bad photo would block the rest. */
+      $('busyTitle').textContent = 'This saved entry could not be read';
+      $('busyNote').textContent = msg;
+      $('busyBar').hidden = true; $('retry').hidden = false; $('pendDrop').hidden = false; $('stop').textContent = 'Leave it for later';
+      return;
+    }
+    state.pendItem = null; state.talk = null; state.draft = null; freeUrls();
+    if (state.day !== today()) { state.day = today(); state.entries = []; loadDay(); }
+    renderHome(); show('home');
+    note('homeNote', (msg || 'Stopped.') + ' Your saved entries are still waiting.', !!msg); refreshPendLine();
+    return;
+  }
   /* part-way through the questions: back to them, with the best guess and the answers still there */
   if (state.talk && state.draft && state.draft.ask) { state.talk = null; show('ask'); note('askNote', msg || 'Stopped. Your answers are still here.', !!msg); return; }
   if (from === 'fix' && state.draft) { show('result'); note('resNote', msg, !!msg); return; }
@@ -1610,7 +1646,7 @@ async function confirmDraft() {
   const r1 = x => Math.round(x * 10) / 10;
   const entry = {
     id: 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
-    type: 'entry', day: state.day, meal: d.meal, at: Date.now(), place: whereOf(d).name || '', placeKind: whereOf(d).kind || '', scale: d.scale || 'none', dish: d.dishName || '',
+    type: 'entry', day: state.day, meal: d.meal, at: state.pendItem ? state.pendItem.at : Date.now(), place: whereOf(d).name || '', placeKind: whereOf(d).kind || '', scale: d.scale || 'none', dish: d.dishName || '',
     name: d.name, source: d.source, basis: d.basis, fraction: d.fraction, count: d.count, serving: d.serving || '',
     kcal: r1(v.kcal), p: r1(v.p), c: r1(v.c), fib: r1(v.fib), fs: r1(v.fs), fi: r1(v.fi), f: r1(v.f), alc: r1(v.alc), sf: r1(v.sf), as: r1(v.as), low: r1(v.low), high: r1(v.high),
     why: d.why || '', refTerm: d.refTerm || '', refUrl: d.refUrl || '', lastDay: d.lastDay || '',
@@ -1639,7 +1675,13 @@ async function confirmDraft() {
     return;
   }
   try {
-    await store.save(entry);
+    try { await store.save(entry); }
+    catch (err) {
+      /* no connection: keep it here, count it in the totals on this phone, send it later */
+      if (await online()) throw err;
+      entry.unsynced = true;
+      if (!unsaved.add(entry)) throw err;
+    }
     state.entries.push(entry); state.history.unshift(entry);
     if (d.questions.length || (d.talk && d.talk.qa.length)) {
       if (d.questions.length) state.answers = mergeAnswers(state.answers, d.name, d.questions, whereOf(d).name);
@@ -1648,7 +1690,9 @@ async function confirmDraft() {
     }
     state.draft = null; state.alt = null; freeUrls();
     renderHome();
-    note('homeNote', store.local ? 'Saved on this device only.' : 'Added ' + entry.name + '.');
+    if (await pendDone()) return;
+    note('homeNote', entry.unsynced ? NO_CONN : store.local ? 'Saved on this device only.' : 'Added ' + entry.name + '.');
+    refreshPendLine();
     show('home');
   } catch (e) {
     note('resNote', 'That did not save. Check your connection and tap Add again.', true);
@@ -1865,6 +1909,119 @@ async function locate() {
   return list;
 }
 
+/* ----- working without a connection -----
+   Two things can wait on this phone: finished entries whose numbers are known but could not be sent
+   (kept in localStorage, counted in the totals here), and photos or descriptions that still need the
+   reader (kept in IndexedDB, since photos are large). Both are sent or read, oldest first, once the
+   server answers again. */
+const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } };
+const unsavedKey = () => 'platetally.unsaved.' + store.uname;
+const unsaved = {
+  all() { const l = lsGet(unsavedKey(), []); return Array.isArray(l) ? l : []; },
+  add(entry) { const l = this.all(); l.push(entry); return lsSet(unsavedKey(), l); },
+  remove(id) { lsSet(unsavedKey(), this.all().filter(e => e.id !== id)); }
+};
+const pend = {
+  mem: [], db: null,
+  open() {
+    if (this.db) return this.db;
+    this.db = new Promise(res => {
+      try {
+        const rq = indexedDB.open('platetally', 1);
+        rq.onupgradeneeded = () => { rq.result.createObjectStore('pending', { keyPath: 'id' }); };
+        rq.onsuccess = () => res(rq.result);
+        rq.onerror = () => res(null);
+      } catch (e) { res(null); }
+    });
+    return this.db;
+  },
+  async run(mode, fn) {
+    const db = await this.open();
+    if (!db) return null;
+    return new Promise(res => {
+      try {
+        const tx = db.transaction('pending', mode), rq = fn(tx.objectStore('pending'));
+        tx.oncomplete = () => res(rq ? rq.result : true);
+        tx.onerror = tx.onabort = () => res(null);
+      } catch (e) { res(null); }
+    });
+  },
+  async add(item) { const r = await this.run('readwrite', s => s.put(item)); if (r === null) this.mem.push(item); return true; },
+  async all() {
+    const l = await this.run('readonly', s => s.getAll());
+    return (Array.isArray(l) ? l : []).concat(this.mem).filter(x => x && x.uname === store.uname).sort((a, b) => num(a.at) - num(b.at));
+  },
+  async remove(id) { await this.run('readwrite', s => s.delete(id)); this.mem = this.mem.filter(x => x.id !== id); }
+};
+/* Is the server reachable? One small request, four seconds at most. */
+const online = () => withTimeout(sb.rpc('pt_check', { p_name: store.uname }), 4000).then(r => !r.error, () => false);
+const NO_CONN = 'No connection. Will update totals when connection resumes.';
+
+async function refreshPendLine() {
+  const n = (await pend.all()).length + unsaved.all().length, el = $('pendLine');
+  el.hidden = !n;
+  el.textContent = n + (n === 1 ? ' entry is' : ' entries are') + ' waiting for a connection \u203A';
+  return n;
+}
+/* Keep what a new entry needs so it can be read later: the photos, the words, and when and where it was. */
+async function keepForLater(files, hint, from) {
+  const bufs = [];
+  for (const f of files) bufs.push({ buf: await f.arrayBuffer(), type: f.type || 'image/jpeg', name: f.name || 'photo.jpg' });
+  const near = state.restP ? await withTimeout(Promise.resolve(state.restP), 1500).catch(() => []) : [];
+  await pend.add({ id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), uname: store.uname,
+    at: Date.now(), day: state.day, meal: nowMeal(), where: hereNow(), hint: hint || '', from: from || '',
+    fromLib: !!state.fromLib, files: bufs, near: Array.isArray(near) ? near : [], sure: !!state.restSure });
+}
+/* Send the finished entries that could not be saved before. Stops at the first one that still fails. */
+async function sendUnsaved() {
+  for (const e of unsaved.all()) {
+    const clean = Object.assign({}, e); delete clean.unsynced;
+    try { await store.save(clean); } catch (err) { return false; }
+    unsaved.remove(e.id);
+    const swap = l => l.map(x => x.id === e.id ? clean : x);
+    state.entries = swap(state.entries); state.history = swap(state.history);
+  }
+  return true;
+}
+/* Read the waiting photos and descriptions, oldest first, each through its normal check screen. */
+async function runPending() {
+  const list = await pend.all();
+  if (!list.length) {
+    state.pendItem = null;
+    if (state.day !== today()) { state.day = today(); state.entries = []; }
+    renderHome(); show('home'); await loadDay(); refreshPendLine();
+    return;
+  }
+  const item = list[0];
+  state.pendItem = item; state.pendLeft = list.length;
+  state.editing = null; state.alt = null; state.draft = null; closeSheets();
+  if (state.day !== item.day) { state.day = item.day; state.entries = []; renderHome(); await loadDay(); }
+  state.fromLib = !!item.fromLib;
+  state.restP = item.near && item.near.length ? Promise.resolve(item.near) : null; state.restSure = !!item.sure; state.restHint = '';
+  const files = (item.files || []).map(x => new File([x.buf], x.name || 'photo.jpg', { type: x.type || 'image/jpeg' }));
+  startReading(files, item.hint || '', item.from || undefined);
+}
+/* After a waiting entry is logged or dropped: forget it and go on to the next. */
+async function pendDone() {
+  const item = state.pendItem; if (!item) return false;
+  await pend.remove(item.id); state.pendItem = null;
+  await runPending();
+  return true;
+}
+/* The connection is known to be up: send what was finished, then walk through what still needs reading. */
+async function catchUp() {
+  if (state.catching || state.pendItem) return;
+  state.catching = true;
+  try {
+    await sendUnsaved();
+    const n = await refreshPendLine();
+    const home = $('home').classList.contains('on') && !document.querySelector('.fix.on');
+    if (n && home && (await pend.all()).length) { note('homeNote', 'Connection is back. Going through your saved entries.'); await runPending(); }
+    else renderHome();
+  } finally { state.catching = false; }
+}
+
 /* ----- where the user is: read quietly so each food can carry its place ----- */
 function whereAmI(fresh) {
   if (!navigator.geolocation) return Promise.resolve('');
@@ -1986,10 +2143,17 @@ function start(name, display) {
   if (started) return;
   started = true;
   store.uname = name; state.email = display || name;
-  try { localStorage.setItem('platetally.name', name); } catch (e) { /* asked again next time */ }
+  try { localStorage.setItem('platetally.name', name); localStorage.setItem('platetally.display', state.email); } catch (e) { /* asked again next time */ }
   show('home');
+  state.wantCatchUp = true;
+  /* history and settings are cached so the usual foods and targets still work with no connection */
+  const cacheKey = 'platetally.cache.' + name;
   state.known = Promise.all([store.history(), store.getPrefs()]).then(([hist, prefs]) => {
-    state.history = hist;
+    lsSet(cacheKey, { hist: hist.slice(0, 300), prefs });
+    return [hist, prefs];
+  }, () => { const c = lsGet(cacheKey, null) || {}; return [Array.isArray(c.hist) ? c.hist : [], c.prefs && typeof c.prefs === 'object' ? c.prefs : {}]; })
+  .then(([hist, prefs]) => {
+    state.history = unsaved.all().concat(hist);
     state.answers = Array.isArray(prefs.answers) ? prefs.answers : [];
     state.profile = prefs.profile && typeof prefs.profile === 'object' ? prefs.profile : null;
     state.units = prefs.units === 'metric' ? 'metric' : 'us';
@@ -2002,6 +2166,7 @@ function start(name, display) {
   }).catch(() => {});
   loadDay();
   whereAmI();
+  refreshPendLine();
 }
 
 const labelKey = (el, input) => el.addEventListener('keydown', e => {
@@ -2089,12 +2254,14 @@ $('addGo').addEventListener('click', () => {
 });
 $('desc').addEventListener('keydown', e => { if (e.key === 'Enter') $('addGo').click(); });
 $('retry').addEventListener('click', () => startReading(state.files, state.hint, state.readFrom));
+$('pendDrop').addEventListener('click', () => { state.draft = null; freeUrls(); pendDone(); });
 $('askSkip').addEventListener('click', askSkip);
 $('askGo').addEventListener('click', askGo);
 $('askMore').addEventListener('keydown', e => { if (e.key === 'Enter') askGo(); });
 $('stop').addEventListener('click', () => {
   if (ctl) ctl.abort();
   if (state.addingOn) return;   /* the add-on step returns to the check screen by itself */
+  if (state.pendItem && !$('retry').hidden) { readFailed(''); return; }   /* leave a saved entry that would not read */
   state.editing = null; show('home');
 });
 $('prevDay').addEventListener('click', () => { state.day = shiftDay(state.day, -1); state.entries = []; renderHome(); loadDay(); });
@@ -2118,8 +2285,10 @@ $('fixOpen').addEventListener('click', () => {
   $('fix').classList.add('on');
 });
 $('fixClose').addEventListener('click', () => $('fix').classList.remove('on'));
-$('fixDrop').addEventListener('click', () => {
-  $('fix').classList.remove('on'); state.draft = null; state.alt = null; state.editing = null; freeUrls(); note('homeNote', ''); show('home');
+$('fixDrop').addEventListener('click', async () => {
+  $('fix').classList.remove('on'); state.draft = null; state.alt = null; state.editing = null; freeUrls(); note('homeNote', '');
+  if (await pendDone()) return;      /* dropping a saved entry moves on to the next one */
+  show('home');
 });
 /* apply a typed note to the food on the check screen: a new amount, something added, or a correction */
 async function addOn(text) {
@@ -2281,7 +2450,16 @@ labelKey($('dishShoot'), 'pickDish');
 $('spotSave').addEventListener('click', saveSpot);
 $('spotClose').addEventListener('click', () => $('spot').classList.remove('on'));
 $('spotName').addEventListener('keydown', e => { if (e.key === 'Enter') saveSpot(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && started) whereAmI(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !started) return;
+  whereAmI();
+  /* coming back to the home screen reloads today's log; if that works, anything kept is caught up */
+  if ($('home').classList.contains('on') && !document.querySelector('.fix.on') && !state.pendItem) { state.wantCatchUp = true; loadDay(); }
+});
+$('pendLine').addEventListener('click', async () => {
+  note('homeNote', 'Checking the connection\u2026');
+  if (await online()) { note('homeNote', ''); catchUp(); } else note('homeNote', 'Still no connection. Your entries are safe on this phone.', true);
+});
 
 /* ----- Restaurant button ----- */
 $('shoot').addEventListener('click', noRest);          /* a plain photo never looks at restaurants */
@@ -2306,7 +2484,11 @@ $('restDesc').addEventListener('keydown', e => { if (e.key === 'Enter') $('restG
 async function enter(name, quiet) {
   let display;
   try { display = await store.check(name); }
-  catch (e) { show('signin'); note('siNote', 'Plate Tally cannot be reached right now. Check your connection and try again.', true); return; }
+  catch (e) {
+    /* no connection, but this phone already knows the name: open anyway, so entries can be kept */
+    if (quiet) { let d = ''; try { d = localStorage.getItem('platetally.display') || ''; } catch (x) { /* none */ } start(String(name).trim().toLowerCase(), d || name); return; }
+    show('signin'); note('siNote', 'Plate Tally cannot be reached right now. Check your connection and try again.', true); return;
+  }
   if (!display) {
     try { localStorage.removeItem('platetally.name'); } catch (e) { /* nothing saved */ }
     show('signin');
@@ -2340,6 +2522,8 @@ $('acctOut').addEventListener('click', () => {
   try { saved = localStorage.getItem('platetally.name') || ''; } catch (e) { /* none */ }
   if (saved) enter(saved, true); else show('signin');
 })();
+/* keep a copy of the app on the phone so it opens with no connection */
+if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
 </script>
 </body>
