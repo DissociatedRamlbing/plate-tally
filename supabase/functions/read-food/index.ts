@@ -80,6 +80,8 @@ Deno.serve(async (req: Request) => {
   // deno-lint-ignore no-explicit-any
   let out: any = null;
   let searched = false;
+  // What was searched for, kept in this function's log so a reading can be checked afterwards.
+  const queries: string[] = [];
   // Pages the web search really returned, so the app can show a source link it did not have to trust Claude for.
   const urls: string[] = [];
   // A long run of searches can pause; hand the partial turn back and let Claude finish.
@@ -108,6 +110,10 @@ Deno.serve(async (req: Request) => {
         if (hit && typeof hit.url === "string" && /^https:\/\//.test(hit.url) && urls.length < 60 && !urls.includes(hit.url)) urls.push(hit.url);
       }
     }
+    // deno-lint-ignore no-explicit-any
+    for (const b of (Array.isArray(out.content) ? out.content : []) as any[]) {
+      if (b.type === "server_tool_use" && b.input && typeof b.input.query === "string") queries.push(b.input.query.slice(0, 120));
+    }
     if (out.stop_reason !== "pause_turn") break;
     messages.push({ role: "assistant", content: out.content });
   }
@@ -126,5 +132,6 @@ Deno.serve(async (req: Request) => {
     return reply(502, { code: "too_long" });
   }
   if (!text.trim()) return reply(502, { code: "empty_completion" });
+  console.log("reading", JSON.stringify({ name, photos: images.length, allowed: places, searched, queries, pages: urls.length }));
   return reply(200, { text, searched, urls });
 });
