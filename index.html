@@ -193,7 +193,7 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
 #ask .grow{flex:1;min-height:0;overflow:auto}
 #ask .dock .secondary{flex:none;white-space:normal;line-height:1.1;max-width:44%}
 #ask h2.food{margin:0}
-.why{font-size:13px;line-height:1.3;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden;overflow-wrap:anywhere}
+.why{font-size:13px;line-height:1.3;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;line-clamp:4;overflow:hidden;overflow-wrap:anywhere}
 .ref{display:inline-block;margin-top:3px;font-size:13px;font-weight:600;color:var(--ink);text-decoration:underline;max-width:100%;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ref[hidden]{display:none}
@@ -684,6 +684,10 @@ function sourceInfo(d) {
       : src === 'menu' ? 'Looked up on the restaurant\'s menu.'
       : 'Standard reference values from the reader\'s general knowledge. No page was looked up.';
   }
+  /* for restaurant food, say plainly whether the web was really searched: that is the point of naming the place */
+  const eatenAt = d.place || (d.where && d.where.kind === 'restaurant' && d.where.name) || '';
+  if (eatenAt && src !== 'repeat' && src !== 'label' && typeof d.searched === 'boolean')
+    text = (d.searched ? 'Searched the web for ' + eatenAt + '. ' : 'The web was NOT searched for ' + eatenAt + '. ') + text;
   if (d.refUrl) return { text, link: { label: 'Source: ' + host(d.refUrl), url: d.refUrl } };
   if (src === 'label') return { text, link: null };            /* the label in the photo is the source */
   return { text, link: { label: 'Compare with USDA FoodData Central', url: usdaLink(d.refTerm || d.name) } };
@@ -1072,7 +1076,7 @@ function adjustPrompt(d, text, past) {
     '1. The note says how much they really had (grams, ounces, cups, pieces, a fraction, "double", "only half"), and the unit size is known: {"kind":"amount","units":0.684,"basis":"130 g","note":"130 g of a 190 g serving"} where "units" is the total number of units they had as a decimal, and "basis" is that amount in a few words.',
     '2. The note adds something eaten with it (a dressing, sauce, topping, side): {"kind":"add","extra":{"name":"Ranch dressing, 2 tbsp","kcal":140,"protein_g":0,"carbs_g":2,"fiber_g":0,"fat_g":14,"alcohol_g":0,"saturated_fat_g":2,"added_sugar_g":1},"note":"..."} with numbers for the whole amount added.',
     '3. Anything else: the note corrects what the food is, removes or swaps an ingredient, changes how it was cooked, gives an amount when the unit size is not known, or combines several changes: {"kind":"replace","food":{"name":"...","basis":"the amount actually eaten, in a few words","kcal":0,"protein_g":0,"carbs_g":0,"fiber_g":0,"fiber_soluble_g":0,"fiber_insoluble_g":0,"fat_g":0,"alcohol_g":0,"saturated_fat_g":0,"added_sugar_g":0,"low_kcal":0,"high_kcal":0,"why":"one sentence on where the numbers come from","parts":null},"note":"..."} with numbers for the whole amount actually eaten, changed only as far as the note requires. Use "parts" (as an array of {"name","kcal","protein_g","carbs_g","fiber_g","fat_g","alcohol_g"}) only when the food has several ingredients.',
-    'If the note names a restaurant, chain or brand that the food came from and you can search the web, look up that place\'s own published nutrition for each item and answer with kind "replace", adding to "food": "place" (the name as the user wrote it), "source":"brand", and "ref_url" (the page you used, or null). Say in "why" which items you found and which you had to estimate.',
+    'If the note names a restaurant, chain or brand that the food came from, you must run at least one web search for it before answering: look up that place\'s own published nutrition for each item and answer with kind "replace", adding to "food": "place" (the name as the user wrote it), "source":"brand", and "ref_url" (the page you used, or null). Say in "why" which items you found and which you had to estimate.',
     '4. You cannot tell what they mean: {"kind":"unclear","note":"a short question to ask them"}.',
     '"note" is one short sentence, at most 100 characters, saying what you did. An unclear unit such as "tsb" is a reason to answer "unclear", not to guess.'
   ].filter(Boolean).join('\n');
@@ -1176,13 +1180,13 @@ function buildPrompt(hint, now, hasPhoto, known) {
       : 'You are the estimating step of a calorie and macro tracking app. There is no photo. The user describes ONE thing they ate or drank: "' + said + '". Never use source "label". Use "brand" for a named chain or brand item, otherwise "estimate" with a typical portion, and set basis to the amount described.',
     'Local time: ' + now + '.',
     hasPhoto && said ? 'The user says: "' + said + '". Trust this over your own reading of the photo.' : '',
-    !(known && known.near && known.near.length) ? 'You can search the web, but only do so when the user names a restaurant, chain or brand (in their words above, or plainly readable in the photo, such as on a bag, cup or box) and there is no nutrition label to read. Then look up that place\'s or maker\'s own published nutrition for each item you can see or that they describe, and use those numbers: source "brand", "place" set to the restaurant\'s name as the user wrote it, "why" saying which items you found and which you had to estimate, and "ref_url" the page you used. A plate with several items from one restaurant is looked up item by item and listed in "parts". For plain home food, generic food and anything with a readable label, do not search.'
+    !(known && known.near && known.near.length) ? 'You can search the web, but only do so when the user names a restaurant, chain or brand (in their words above, or plainly readable in the photo, such as on a bag, cup or box) and there is no nutrition label to read. Then look up that place\'s or maker\'s own published nutrition for each item you can see or that they describe, and use those numbers: source "brand", "place" set to the restaurant\'s name as the user wrote it, "why" saying which items you found and which you had to estimate, and "ref_url" the page you used. A plate with several items from one restaurant is looked up item by item and listed in "parts". When a restaurant, chain or brand is named this way, the search is required, not optional: run it before you answer and begin "why" with what it found, or with "No nutrition is published for this place; estimated from its menu" when that is the case. For plain home food, generic food and anything with a readable label, do not search.'
     : known.sure
       ? 'Location: the user says this was ordered at ' + clean(known.near[0].name) + (known.near[0].kind ? ' (' + clean(known.near[0].kind) + ')' : '')
-      + '. If you can search the web, look this item up on that place\'s menu and official nutrition before you decide. Set "place" to that name exactly as written here. When that place publishes nutrition, use source "brand" with the published numbers for that exact item and size. If nothing is published, use the place and its menu to sharpen an "estimate".'
+      + '. If you can search the web, look this item up on that place\'s menu and official nutrition before you decide. Set "place" to that name exactly as written here. When that place publishes nutrition, use source "brand" with the published numbers for that exact item and size. If nothing is published, use the place and its menu to sharpen an "estimate". You must run at least one web search for this place before you answer; do not answer from memory. Begin "why" with what the search found, for example "Olive Garden publishes this: ..." or "No nutrition is published for this place; estimated from its menu, which lists ...".'
     : known && known.near && known.near.length ? 'Location: right now the user is within 150 m of these places that serve food, closest first: '
       + known.near.map((n, i) => (i + 1) + '. ' + clean(n.name) + (n.kind ? ' (' + clean(n.kind) + ')' : '') + ', ' + Math.round(n.m) + ' m').join('; ')
-      + '. Decide whether what they ate most likely came from one of these places (wrapper, logo, cup, tray, tableware, kind of dish) or was packaged or made at home. If you can search the web and the food is not plainly packaged or home-made, look this item up at every listed place, one search per place (its menu and official nutrition), before you decide; then choose the place whose menu fits what is in the photo best. If it came from one, set "place" to that name exactly as listed. When that place publishes nutrition, use source "brand" with the published numbers for that exact item and size. If nothing is published, use the place and its menu to sharpen an "estimate". If the food did not come from any of them, set "place" to null and ignore the list.' : '',
+      + '. Decide whether what they ate most likely came from one of these places (wrapper, logo, cup, tray, tableware, kind of dish) or was packaged or made at home. If you can search the web and the food is not plainly packaged or home-made, look this item up at every listed place, one search per place (its menu and official nutrition), before you decide; then choose the place whose menu fits what is in the photo best. If it came from one, set "place" to that name exactly as listed. When that place publishes nutrition, use source "brand" with the published numbers for that exact item and size. If nothing is published, use the place and its menu to sharpen an "estimate". If the food did not come from any of them, set "place" to null and ignore the list. When you settle on one of these places, you must have run at least one web search for it before you answer, and "why" begins with what the search found.' : '',
     '',
     'Pick the best source and say which one you used:',
     '- "label": a nutrition panel is readable. Use its numbers exactly. If the whole package amount can be worked out, report the WHOLE package and set basis like "the whole package (3 servings)". Otherwise report one serving and set basis like "1 serving (28 g)". Also give "serving_size" as the label prints it (for example "28 g (about 15 chips)"), "servings_per_package" as a number, and "basis_servings" as how many servings your basis covers (3 for a whole 3-serving package, 1 for one serving). Use null for any the label does not show.',
@@ -1445,6 +1449,7 @@ async function startReading(files, hint, from, talk) {
       pastDay: state.day !== today(), talk: state.talk });
     const d = normalize(raw);
     d.refUrl = checkedUrl(d.refUrl, raw && raw._urls);   /* only a page the search really returned */
+    d.searched = !!(raw && raw._searched);              /* a fact from the server, not the reader's word */
     const hit = near.find(n => n.name.toLowerCase() === d.place.trim().toLowerCase());
     const said = [hint, state.talk && state.talk.more, state.talk ? state.talk.qa.map(x => x.a).join(' ') : ''].join(' ').toLowerCase();
     const named = d.place.trim().slice(0, 60);
@@ -1650,6 +1655,7 @@ async function confirmDraft() {
     name: d.name, source: d.source, basis: d.basis, fraction: d.fraction, count: d.count, serving: d.serving || '',
     kcal: r1(v.kcal), p: r1(v.p), c: r1(v.c), fib: r1(v.fib), fs: r1(v.fs), fi: r1(v.fi), f: r1(v.f), alc: r1(v.alc), sf: r1(v.sf), as: r1(v.as), low: r1(v.low), high: r1(v.high),
     why: d.why || '', refTerm: d.refTerm || '', refUrl: d.refUrl || '', lastDay: d.lastDay || '',
+    searched: typeof d.searched === 'boolean' ? d.searched : null,
     parts: partsNow(d).map(x => { const o = { name: x.name }; PKEYS.forEach(k => { o[k] = r1(x[k]); }); return o; })
   };
   const btn = $('confirm'); btn.disabled = true;
@@ -1750,6 +1756,7 @@ function openEdit(e) {
     why: e.why || '', refTerm: e.refTerm || '', refUrl: e.refUrl || '', lastDay: e.lastDay || '',
     unit: realBasis(e) ? { basis: String(e.basis), units: (num(e.fraction) || 1) * (num(e.count) || 1) } : null,
     where: { name: e.place || '', kind: e.placeKind || (e.place ? 'restaurant' : '') },
+    searched: typeof e.searched === 'boolean' ? e.searched : undefined,
     parts: Array.isArray(e.parts) ? e.parts : []
   };
   renderResult(); note('resNote', ''); show('result');
@@ -2306,7 +2313,7 @@ async function addOn(text) {
       const nd = out.draft, named = String(nd.place || '').trim().slice(0, 60);
       nd.refUrl = checkedUrl(nd.refUrl, r._urls);            /* only a page the search really returned */
       nd.place = named && text.toLowerCase().includes(named.toLowerCase()) ? named : '';
-      if (nd.place) { nd.where = { name: nd.place, kind: 'restaurant' }; if (r._searched) nd.source = 'menu'; }
+      if (nd.place) { nd.where = { name: nd.place, kind: 'restaurant' }; nd.searched = !!r._searched; if (r._searched) nd.source = 'menu'; }
     }
     if (out.ask) note('resNote', out.ask, true);
     else {
