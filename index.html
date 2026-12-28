@@ -94,7 +94,12 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 .dock .secondary{padding:0 11px}
 /* home buttons: the two add buttons are narrow with wrapped words, the space goes to Restaurant */
 #home .dock > *{min-width:0}
-#home #addOpen{flex:51 1 0}#home #libShoot{flex:41 1 0}#home #restOpen{flex:119 1 0}#home #shoot{flex:65 1 0}
+#home #addOpen{flex:51 1 0}#home #libShoot{flex:41 1 0}#home #restOpen{flex:72 1 0}#home #recOpen{flex:44 1 0}#home #shoot{flex:65 1 0}
+#home #restOpen,#home #recOpen{padding:0 1px;font-size:13.5px;letter-spacing:-.2px}
+#home .dock{gap:5px}
+/* a recipe being saved is not being eaten: no amount, meal or place to pick */
+#result.rec .norec{display:none}
+#recipe textarea{padding:8px 10px;border:1.5px solid var(--ink);background:transparent;width:100%;font:inherit;font-size:16px;line-height:1.25;resize:none;flex:1 1 96px;min-height:72px}
 #home #addOpen,#home #libShoot,#home #shoot{white-space:normal;text-align:center;line-height:1.1;padding:0 4px;font-size:15px}
 label.secondary{display:flex;align-items:center;justify-content:center;cursor:pointer;white-space:nowrap}
 .primary{flex:1;display:flex;align-items:center;justify-content:center;height:54px;background:var(--accent);
@@ -274,6 +279,7 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
       <button class="secondary" id="addOpen" type="button">Add by name</button>
       <label class="secondary" id="libShoot" for="pickLib" role="button" tabindex="0">Add photo</label>
       <button class="secondary" id="restOpen" type="button">Restaurant</button>
+      <button class="secondary" id="recOpen" type="button">Recipe</button>
       <label class="primary" id="shoot" for="pick" role="button" tabindex="0">Take photo</label>
       <input class="vh" id="pick" type="file" accept="image/*" capture="environment">
       <input class="vh" id="pickMore" type="file" accept="image/*" capture="environment">
@@ -334,11 +340,11 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
       <div class="limits"><span>Sat fat <b id="rSf">0</b>g</span><span>Added sugar <b id="rAs">0</b>g</span></div>
       <div class="rule mid"></div>
       <div class="grow">
-        <div class="q" id="rUsual" hidden>
+        <div class="q norec" id="rUsual" hidden>
           <div class="q-t" id="usualTitle">Looks like one you have logged before</div>
           <div class="chips" id="usualChips" role="group" aria-labelledby="usualTitle"></div>
         </div>
-        <div class="q">
+        <div class="q norec">
           <div class="q-t" id="amtTitle">How much did you eat?</div>
           <div class="q-t" id="servLine" hidden></div>
           <div class="amount">
@@ -351,11 +357,11 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
           </div>
         </div>
         <div id="rQs"></div>
-        <div class="q">
+        <div class="q norec">
           <div class="q-t" id="mealTitle">Meal</div>
           <div class="chips" id="mealChips" role="group" aria-labelledby="mealTitle"></div>
         </div>
-        <div class="q">
+        <div class="q norec">
           <div class="q-t" id="whereTitle">Where</div>
           <div class="chips" id="whereChips" role="group" aria-labelledby="whereTitle"></div>
         </div>
@@ -558,6 +564,8 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
     <div class="q-t" id="acctLookups"></div>
     <div class="q-t" id="acctPlacesT" hidden>Saved places. Tap one to remove it.</div>
     <div class="chips" id="acctPlaces" role="group" aria-labelledby="acctPlacesT"></div>
+    <div class="q-t" id="acctRecT" hidden>Saved recipes. Tap one to remove it.</div>
+    <div class="chips" id="acctRec" role="group" aria-labelledby="acctRecT"></div>
     <div class="row">
       <button id="acctOut" type="button">Switch user</button>
       <button class="go" id="acctClose" type="button">Close</button>
@@ -607,6 +615,23 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
   </div>
 </div>
 
+<div class="fix" id="recipe" role="dialog" aria-modal="true" aria-labelledby="recTitle">
+  <div class="fix-box mbox">
+    <h3 id="recTitle">Save a recipe</h3>
+    <label class="vh" for="recName">Recipe name</label>
+    <input id="recName" type="text" maxlength="50" placeholder="Recipe name, e.g. Turkey chili" autocomplete="off">
+    <label class="vh" for="recText">Ingredients with amounts</label>
+    <textarea id="recText" maxlength="1500" placeholder="Ingredients with amounts, one per line&#10;1 lb 93% lean ground turkey&#10;1 can black beans, drained&#10;1 tbsp olive oil"></textarea>
+    <div class="q-t" id="recServT">How many servings does it make?</div>
+    <div class="chips" id="recServ" role="group" aria-labelledby="recServT"></div>
+    <p class="note" id="recNote" role="status"></p>
+    <div class="row">
+      <button class="go" id="recGo" type="button">Work it out</button>
+      <button id="recClose" type="button">Cancel</button>
+    </div>
+  </div>
+</div>
+
 <div class="fix" id="add" role="dialog" aria-modal="true" aria-labelledby="addTitle">
   <div class="fix-box mbox">
     <h3 id="addTitle">Add without a photo</h3>
@@ -637,7 +662,7 @@ const ACTIVITY = [[1.2, 'Sedentary'], [1.375, 'Light'], [1.55, 'Moderate'], [1.7
 const MEALS = [['breakfast', 'Breakfast'], ['lunch', 'Lunch'], ['dinner', 'Dinner'], ['snacks', 'Snacks']];
 const FRACS = [[0.25, '\u00BC'], [1 / 3, '\u2153'], [0.5, '\u00BD'], [2 / 3, '\u2154'], [1, 'All']];
 const SOURCES = { label: 'Read from label', brand: 'Known brand item', estimate: 'Estimated from photo',
-  text: 'Estimated from description', repeat: 'Same as last time', past: 'Based on a past food', manual: 'Entered by hand', menu: 'Restaurant menu lookup' };
+  text: 'Estimated from description', repeat: 'Same as last time', past: 'Based on a past food', manual: 'Entered by hand', menu: 'Restaurant menu lookup', recipe: 'Your recipe' };
 const MODEL_SOURCES = ['label', 'brand', 'estimate'];
 
 const num = v => { const x = Number(v); return Number.isFinite(x) ? x : 0; };
@@ -675,6 +700,7 @@ function sourceInfo(d) {
   const src = d.source, host = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
   if (src === 'manual') return { text: 'Numbers you entered yourself.', link: null };
   let text = d.why || '';
+  if (src === 'recipe') return { text: 'One serving of your recipe. Each line below is that ingredient\'s share of one serving. ' + (text || 'Worked out from the ingredients you entered.'), link: null };
   if (src === 'repeat') {
     const when = d.lastDay ? ' from ' + new Date(d.lastDay + 'T12:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
     text = 'Same numbers as your entry' + when + '. ' + (text || 'How that entry was worked out was not recorded.');
@@ -697,7 +723,7 @@ function sourceInfo(d) {
 const PKEYS = ['kcal', 'p', 'c', 'fib', 'f', 'alc'];
 /* The reader's ingredient list, made to add up to the totals. Dropped when it is too far off to trust. */
 function cleanParts(raw, base) {
-  const list = (Array.isArray(raw) ? raw : []).slice(0, 8).map(x => {
+  const list = (Array.isArray(raw) ? raw : []).slice(0, 12).map(x => {
     const m = macro(x), o = { name: String((x && x.name) || '').trim().slice(0, 40) };
     PKEYS.forEach(k => { o[k] = Math.max(0, m[k]); });
     return o;
@@ -861,6 +887,37 @@ function placeFor(pos, places) {
     if (m <= bestM) { best = String(pl.name); bestM = m; }
   });
   return best;
+}
+
+/* ---- recipes: worked out once from their ingredients, saved, and offered with the usual foods ---- */
+const RECIPE_SERVES = [1, 2, 3, 4, 5, 6, 8, 10, 12];
+const recipeBasis = n => (n > 1 ? '1 serving (1/' + n + ' of the recipe)' : 'the whole recipe');
+/* The reader works out the whole batch; the app divides it into servings so the arithmetic is exact. */
+function perServing(d, n) {
+  n = Math.max(1, Math.round(num(n)) || 1);
+  KEYS.forEach(k => { d.base[k] = num(d.base[k]) / n; });
+  d.low = num(d.low) / n; d.high = num(d.high) / n;
+  d.parts = (Array.isArray(d.parts) ? d.parts : []).map(x => { const o = { name: x.name }; PKEYS.forEach(k => { o[k] = num(x[k]) / n; }); return o; });
+  d.basis = recipeBasis(n); d.fraction = 1; d.count = 1; d.serving = ''; d.questions = [];
+  return d;
+}
+/* What the reader is told about a recipe: its name, its ingredients on one line, how many servings. */
+function recipeHint(r) {
+  return 'Recipe: ' + String(r.name).trim() + '. Ingredients for the whole batch: '
+    + String(r.text).split(/\r?\n/).map(s => s.trim()).filter(Boolean).join('; ') + '. Makes ' + r.serves + (r.serves === 1 ? ' serving.' : ' servings.');
+}
+/* A saved recipe in the shape of a usual food, so it can be picked, matched and described like one. */
+function recipeUsuals(recipes) {
+  return (Array.isArray(recipes) ? recipes : []).filter(r => r && r.name && num(r.kcal) > 0).map(r => {
+    const e = Object.assign({}, r, { type: 'entry', source: 'recipe', basis: r.basis || recipeBasis(num(r.serves)), fraction: 1, count: 1,
+      day: r.day || '', refUrl: '' });
+    return { key: String(r.name).trim().toLowerCase(), n: 1, last: e, ref: e, at: {}, recipe: true };
+  });
+}
+/* Recipes first, then the foods logged before. A food logged from a recipe is listed once, as the recipe. */
+function allUsuals(history, recipes, max) {
+  const rec = recipeUsuals(recipes), keys = new Set(rec.map(u => u.key));
+  return rec.concat(usuals(history, max + rec.length).filter(u => !keys.has(u.key))).slice(0, max);
 }
 
 function usuals(history, max) {
@@ -1199,6 +1256,7 @@ function buildPrompt(hint, now, hasPhoto, known) {
     '',
     '"ask": this app can go back and forth with the user, so ask when asking would make the numbers better. When this is a prepared or mixed food and the things you cannot tell could together change kcal by 50 or more (raw or cooked weight, which cut or fat ratio, cheese, sauce or dressing, cooking fat, bun or bread, sugary or diet mixer, drink size), add up to 3 questions, the ones that narrow it most, like [{"q":"Is 1/2 lb the raw patty weight?","options":["Raw patty","Cooked patty","Whole burger","Not sure"]}]. Each "q" is under 60 characters. Each has 2 to 5 options, each under 22 characters, and the last option is always "Not sure". Still give your best estimate in the numbers now, and let low_kcal and high_kcal show how wide the doubt is. Set "ask" to [] for a single plain food with a stated amount, a packaged food with a readable label, a published brand or menu item, or when nothing left could move it by 50. Never ask about amounts of vegetables or fruit, never ask how much was eaten when the amount was stated, and never ask something already answered below.',
     talkLines(known),
+    known && known.recipe ? 'RECIPE: the user is saving a recipe for later, not logging something eaten now. Work out the WHOLE batch from the ingredients listed: "basis" must be "the whole recipe", and every number and every "parts" line is for the whole batch. The app divides by the ' + Math.round(num(known.recipe.serves)) + ' servings it makes, so do not divide yourself. Set "name" to "' + clean(known.recipe.name) + '". Give one "parts" line per ingredient, at most 12, each starting with its amount. Treat amounts as raw, as bought, unless the user says cooked. Count cooking fat that stays in the food. Set "usual" to null, "place" to null, default_fraction to 1 and source to "estimate". Use "ask" when an answer could change ONE SERVING by 50 kcal or more: an ingredient with no amount, a fat percentage or cut of meat, drained or not, full-fat or reduced, how much oil. Do not ask how much the user ate.' : '',
     '',
     'default_fraction is the share of the basis most likely eaten: 0.25, 0.33, 0.5, 0.67 or 1. Use 1 unless the photo shows otherwise.',
     '',
@@ -1214,7 +1272,7 @@ function buildPrompt(hint, now, hasPhoto, known) {
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = { normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, servingOf, servingText, splitUnits, usualPick, withExtra, perText, cleanParts, partsNow, sourceInfo, checkedUrl, usdaLink, unitOf, adjustPrompt, applyAdjust, talkLines, mergeTalk, placeFor, metersApart, calcTargets, macroBreakdown, MACROS, netCarbs, manualDraft, nearest, parseLoose, metersBetween, scaleLines };
+  module.exports = { perServing, recipeHint, recipeUsuals, allUsuals, recipeBasis, normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, servingOf, servingText, splitUnits, usualPick, withExtra, perText, cleanParts, partsNow, sourceInfo, checkedUrl, usdaLink, unitOf, adjustPrompt, applyAdjust, talkLines, mergeTalk, placeFor, metersApart, calcTargets, macroBreakdown, MACROS, netCarbs, manualDraft, nearest, parseLoose, metersBetween, scaleLines };
   return;
 }
 
@@ -1316,14 +1374,16 @@ const state = { day: today(), entries: [], draft: null, alt: null, files: [], ur
   history: [], answers: [], known: Promise.resolve(), profile: null, form: null,
   units: 'us', hand: {}, dishes: [], dishEdit: null,
   places: [], here: '', herePos: null, hereAt: 0, hereP: null, lookups: null,
-  near: [], nearAt: 0, nearPos: null, restP: null, restSure: false, restHint: '', email: '' };
+  near: [], nearAt: 0, nearPos: null, restP: null, restSure: false, restHint: '', email: '',
+  recipes: [], recipe: null };   /* recipe: the one being worked out now, null otherwise */
 const nowMeal = () => mealForHour(new Date().getHours() + new Date().getMinutes() / 60);
 let ctl = null;
 
 const savePrefs = () => store.setPrefs({ type: 'prefs', answers: state.answers, profile: state.profile,
-  units: state.units, hand: state.hand, dishes: state.dishes, places: state.places });
+  units: state.units, hand: state.hand, dishes: state.dishes, places: state.places, recipes: state.recipes });
 function show(id) {
   ['signin', 'home', 'busy', 'ask', 'result', 'meal', 'targets', 'measure'].forEach(v => $(v).classList.toggle('on', v === id));
+  if (id === 'home') state.recipe = null;   /* back on the main screen: no recipe is being worked out */
 }
 function note(id, text, bad) { const n = $(id); n.textContent = text || ''; n.classList.toggle('bad', !!bad); }
 
@@ -1417,7 +1477,7 @@ async function startReading(files, hint, from, talk) {
   show('busy');
   /* a new entry checks the connection first. With none, it is kept on this phone. With one, anything
      kept earlier goes first, so entries are read in the order they were made. */
-  if (!talk && from !== 'fix' && !state.editing && !state.pendItem) {
+  if (!talk && from !== 'fix' && !state.editing && !state.pendItem && !state.recipe) {
     const up = await online(), waiting = up ? (await pend.all()).length : 0;
     if (!up || waiting) {
       await keepForLater(files, hint, from);
@@ -1431,7 +1491,8 @@ async function startReading(files, hint, from, talk) {
   if (!ai.fn) return readFailed('Estimating is not available in this view. Open Plate Tally inside Claude.');
   if (files.length && !ai.maxImages) return readFailed('This view cannot send photos to Claude.');
   await state.known;
-  const list = usuals(state.history, files.length ? 15 : 60);   /* a description may point back at any past food */
+  const list = allUsuals(state.history, state.recipes, files.length ? 15 : 60);   /* a description may point back at any past food */
+  const rec = state.recipe;
   const t = new Date(), todayStr = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0')
     + ' (' + t.toLocaleDateString('en-US', { weekday: 'long' }) + ')';
   ctl = new AbortController();
@@ -1446,7 +1507,7 @@ async function startReading(files, hint, from, talk) {
     const dishes = state.dishes.filter(x => x && x.name && num(x.diam) > 0).slice(0, 8);
     const raw = await ai.read(files, hint, ctl.signal, { usuals: list, answers: state.answers, today: todayStr, near, sure, hand: state.hand, dishes,
       here: sure ? near[0].name : hereNow(), hereKind: sure ? 'restaurant' : 'saved', hereKnown: !!state.herePos && state.day === today(),
-      pastDay: state.day !== today(), talk: state.talk });
+      pastDay: state.day !== today(), talk: state.talk, recipe: rec });
     const d = normalize(raw);
     d.refUrl = checkedUrl(d.refUrl, raw && raw._urls);   /* only a page the search really returned */
     d.searched = !!(raw && raw._searched);              /* a fact from the server, not the reader's word */
@@ -1463,6 +1524,9 @@ async function startReading(files, hint, from, talk) {
     /* worked out from a food logged before: say which one */
     const past = !files.length && d.from >= 1 && d.from <= list.length ? list[d.from - 1].last : null;
     if (past && d.source === 'text') d.source = 'past';
+    if (rec) {   /* a recipe: one serving of the batch, under the name the user gave, tied to no place and no earlier food */
+      perServing(d, rec.serves); d.name = rec.name; d.source = 'recipe'; d.place = ''; d.usual = 0; d.refUrl = '';
+    }
     d.dishName = d.dish >= 1 && d.dish <= dishes.length ? dishes[d.dish - 1].name : '';
     if (d.scale === 'dish' && !d.dishName) d.scale = 'none';
     d.meal = state.editing && state.draft ? state.draft.meal : state.pendItem ? state.pendItem.meal : nowMeal();
@@ -1473,6 +1537,7 @@ async function startReading(files, hint, from, talk) {
       d.questions = d.questions.slice(0, 1);
       const up = usualPick(list[d.usual - 1], d.place || hereNow());
       state.alt = { usual: draftFrom(up.e, d.meal, up.ref), fresh: d };
+      if (list[d.usual - 1].recipe) { state.alt.usual.source = 'recipe'; state.alt.usual.last = ''; }
       if (d.place) state.alt.usual.where = { name: d.place, kind: 'restaurant' };
       state.draft = state.alt.usual;
     }
@@ -1504,7 +1569,7 @@ function narrowedNote(d) {
 function showAsk(d) {
   const v = compute(d);
   $('askName').textContent = d.name;
-  $('askRange').textContent = (d.talk.round ? 'Getting closer: ' : 'Best guess so far: ') + whole(v.kcal) + ' calories, likely ' + rangeText(v.low, v.high)
+  $('askRange').textContent = (d.talk.round ? 'Getting closer: ' : 'Best guess so far: ') + whole(v.kcal) + ' calories' + (state.recipe ? ' a serving' : '') + ', likely ' + rangeText(v.low, v.high)
     + '. ' + (d.ask.length === 1 ? 'One answer' : 'A few answers') + ' would narrow it. Round ' + (d.talk.round + 1) + ' of up to ' + MAX_ROUNDS + '.';
   $('askMore').value = ''; note('askNote', '');
   d.picked = d.ask.map(() => -1);
@@ -1552,6 +1617,11 @@ function readFailed(msg) {
   /* part-way through the questions: back to them, with the best guess and the answers still there */
   if (state.talk && state.draft && state.draft.ask) { state.talk = null; show('ask'); note('askNote', msg || 'Stopped. Your answers are still here.', !!msg); return; }
   if (from === 'fix' && state.draft) { show('result'); note('resNote', msg, !!msg); return; }
+  if (from === 'recipe') {   /* back to the recipe sheet with everything typed still there */
+    state.editing = null; state.draft = null; show('home'); note('homeNote', '');
+    $('recipe').classList.add('on'); note('recNote', msg ? msg + ' Your recipe is still here.' : '', !!msg);
+    return;
+  }
   if (from === 'add') {
     state.editing = null; show('home'); note('homeNote', '');
     openAdd().then(() => { $('desc').value = state.hint || ''; note('addNote', msg ? msg + ' Your words are still here.' : '', !!msg); });
@@ -1584,7 +1654,8 @@ function renderResult() {
   const d = state.draft; if (!d) return;
   const v = compute(d);
   $('fixOpen').textContent = state.editing ? 'Change' : 'Not right';
-  $('confirm').textContent = state.editing ? 'Save changes'
+  $('result').classList.toggle('rec', !!state.recipe);
+  $('confirm').textContent = state.recipe ? 'Save recipe' : state.editing ? 'Save changes'
     : (state.day === today() ? 'Add to today' : 'Add to ' + dayWords(state.day)[1]);
   const th = $('rThumb'); th.hidden = !state.urls.length; if (state.urls.length) th.src = state.urls[0];
   $('rName').textContent = d.name;
@@ -1645,8 +1716,35 @@ function renderResult() {
   renderWhere();
 }
 
+/* Save the recipe on the check screen with the usual foods. Nothing is added to any day. */
+async function saveRecipe() {
+  const d = state.draft, rec = state.recipe; if (!d || !rec) return;
+  const v = compute(d), r1 = x => Math.round(x * 10) / 10;
+  const item = { id: 'r' + Date.now().toString(36), name: String(d.name).slice(0, 50), serves: rec.serves, basis: d.basis, at: Date.now(), day: today(),
+    text: String(rec.text).slice(0, 1500),
+    low: r1(v.low), high: r1(v.high), why: String(d.why || '').slice(0, 240), refTerm: d.refTerm || '',
+    parts: partsNow(d).map(x => { const o = { name: x.name }; PKEYS.forEach(k => { o[k] = r1(x[k]); }); return o; }) };
+  KEYS.forEach(k => { item[k] = r1(v[k]); });
+  const btn = $('confirm'); btn.disabled = true;
+  const before = state.recipes, beforeAns = state.answers;
+  try {
+    await state.known;
+    state.recipes = [item].concat(state.recipes.filter(r => String(r.name).trim().toLowerCase() !== item.name.trim().toLowerCase())).slice(0, 25);
+    if (d.talk && d.talk.qa.length) state.answers = mergeTalk(state.answers, d.name, d.talk.qa, '');
+    await savePrefs();
+    state.draft = null; state.alt = null; freeUrls();
+    $('recName').value = ''; $('recText').value = ''; recForm.serves = 0;
+    renderHome(); show('home');
+    note('homeNote', 'Saved ' + item.name + ' with your usual foods. Nothing was added to today.');
+  } catch (e) {
+    state.recipes = before; state.answers = beforeAns;
+    note('resNote', 'The recipe did not save. Check your connection and tap Save recipe again.', true);
+  } finally { btn.disabled = false; }
+}
+
 async function confirmDraft() {
   const d = state.draft; if (!d) return;
+  if (state.recipe) return saveRecipe();
   const v = compute(d);
   const r1 = x => Math.round(x * 10) / 10;
   const entry = {
@@ -2099,6 +2197,14 @@ function renderAcctPlaces() {
     state.here = placeFor(state.herePos, state.places);
     renderAcctPlaces();
   })));
+  const rb = $('acctRec'); rb.textContent = '';
+  $('acctRecT').hidden = !state.recipes.length;
+  state.recipes.forEach(r => rb.append(chip(String(r.name).slice(0, 22) + ' \u00D7', false, async () => {
+    const before = state.recipes.slice();
+    state.recipes = state.recipes.filter(x => x !== r);
+    try { await savePrefs(); } catch (e) { state.recipes = before; }
+    renderAcctPlaces();
+  })));
 }
 
 /* ----- the Restaurant sheet ----- */
@@ -2168,6 +2274,7 @@ function start(name, display) {
     state.dishes = Array.isArray(prefs.dishes) ? prefs.dishes : [];
     state.places = (Array.isArray(prefs.places) ? prefs.places : []).filter(x => x && x.name && isFinite(x.lat) && isFinite(x.lon)).slice(0, 12);
     state.here = placeFor(state.herePos, state.places);
+    state.recipes = (Array.isArray(prefs.recipes) ? prefs.recipes : []).filter(r => r && r.name && num(r.kcal) > 0).slice(0, 25);
     renderMeasureLine();
     renderHome();
   }).catch(() => {});
@@ -2182,16 +2289,16 @@ const labelKey = (el, input) => el.addEventListener('keydown', e => {
 labelKey($('shoot'), 'pick'); labelKey($('fixRetake'), 'pick'); labelKey($('restShoot'), 'pick');
 labelKey($('fixMore'), 'pickMore'); labelKey($('libShoot'), 'pickLib');
 
-const closeSheets = () => { ['fix', 'add', 'rest', 'macro', 'dish', 'acct', 'spot'].forEach(id => $(id).classList.remove('on')); };
+const closeSheets = () => { ['fix', 'add', 'rest', 'recipe', 'macro', 'dish', 'acct', 'spot'].forEach(id => $(id).classList.remove('on')); };
 const picked = (id, max, then) => $(id).addEventListener('change', e => {
   const files = Array.from(e.target.files || []).slice(0, max);
   e.target.value = '';
   closeSheets();
   if (files.length) then(files);
 });
-picked('pick', 1, files => { state.editing = null; state.fromLib = false; const hint = state.restHint; state.restHint = ''; startReading(files, hint); });
+picked('pick', 1, files => { state.editing = null; state.recipe = null; state.fromLib = false; const hint = state.restHint; state.restHint = ''; startReading(files, hint); });
 /* a photo from the library was taken some other time and place: never a restaurant lookup */
-picked('pickLib', 3, files => { state.editing = null; state.fromLib = true; noRest(); startReading(files, ''); });
+picked('pickLib', 3, files => { state.editing = null; state.recipe = null; state.fromLib = true; noRest(); startReading(files, ''); });
 picked('pickMore', 1, files => startReading(state.files.concat(files).slice(0, 3), state.hint, 'fix'));
 
 async function openAdd() {
@@ -2199,13 +2306,14 @@ async function openAdd() {
   $('recentWrap').hidden = true;
   $('add').classList.add('on');
   await state.known;
-  const list = usuals(state.history, 40);   /* most often logged first */
+  const list = allUsuals(state.history, state.recipes, 40);   /* saved recipes, then most often logged first */
   const box = $('recents'); box.textContent = '';
   list.forEach(u => {
     const pick = usualPick(u, hereNow());
     const b = chip('', false, () => {
       closeSheets(); freeUrls(); state.files = []; state.alt = null; state.editing = null;
       state.draft = draftFrom(pick.e, nowMeal(), pick.ref);
+      if (u.recipe) { state.draft.source = 'recipe'; state.draft.last = ''; }
       renderResult(); note('resNote', ''); show('result');
     });
     b.textContent = String(u.last.name).slice(0, 26);   /* name only; the serving shows once it is opened */
@@ -2215,6 +2323,24 @@ async function openAdd() {
   $('recentWrap').scrollTop = 0;
 }
 $('addOpen').addEventListener('click', openAdd);
+
+/* ----- the Recipe sheet: name, ingredients, servings. Worked out now, saved with the usual foods, eaten later. ----- */
+const recForm = { serves: 0 };
+function renderRecServ() {
+  const box = $('recServ'); box.textContent = '';
+  RECIPE_SERVES.forEach(n => box.append(chip(String(n), recForm.serves === n, () => { recForm.serves = n; renderRecServ(); })));
+}
+$('recOpen').addEventListener('click', () => { note('recNote', ''); renderRecServ(); $('recipe').classList.add('on'); });
+$('recClose').addEventListener('click', closeSheets);
+$('recGo').addEventListener('click', () => {
+  const name = $('recName').value.trim(), text = $('recText').value.trim();
+  if (!name) { note('recNote', 'Give the recipe a name.', true); $('recName').focus(); return; }
+  if (text.length < 3) { note('recNote', 'List the ingredients with amounts.', true); $('recText').focus(); return; }
+  if (!recForm.serves) { note('recNote', 'Pick how many servings it makes.', true); return; }
+  closeSheets(); state.editing = null; state.fromLib = false; state.alt = null; noRest(); freeUrls();
+  state.recipe = { name, text, serves: recForm.serves };
+  startReading([], recipeHint(state.recipe), 'recipe');
+});
 $('addClose').addEventListener('click', closeSheets);
 
 /* ----- typing a food in by hand, new or as a correction ----- */
@@ -2283,7 +2409,7 @@ $('mealBack').addEventListener('click', () => show('home'));
 $('fixOpen').addEventListener('click', () => {
   $('hint').value = '';
   $('fixMore').hidden = !!state.editing || !state.files.length || state.files.length >= 3;
-  $('fixRetake').hidden = !!state.editing;
+  $('fixRetake').hidden = !!state.editing || !!state.recipe;
   $('fixDrop').textContent = state.editing ? 'Cancel edit' : 'Discard';
   $('fixTitle').textContent = state.editing ? 'Change this food' : 'What should change?';
   $('hint').placeholder = 'e.g. I had 130 g, add ranch 2 tbsp';
@@ -2338,7 +2464,8 @@ $('fixGo').addEventListener('click', () => {
   const hint = $('hint').value.trim();
   if (!hint) { $('hint').focus(); return; }
   $('fix').classList.remove('on');
-  startReading(state.files, hint, 'fix');
+  /* a recipe is read again from its ingredients plus the correction */
+  startReading(state.files, state.recipe ? recipeHint(state.recipe) + ' Correction from the user: ' + hint : hint, 'fix');
 });
 $('hint').addEventListener('keydown', e => { if (e.key === 'Enter') $('fixGo').click(); });
 
