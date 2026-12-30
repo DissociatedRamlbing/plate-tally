@@ -132,6 +132,7 @@ Deno.serve(async (req: Request) => {
     return reply(502, { code: "too_long" });
   }
   if (!text.trim()) return reply(502, { code: "empty_completion" });
-  console.log("reading", JSON.stringify({ name, photos: images.length, allowed: places, searched, queries, pages: urls.length }));
+  // The start of the answer is logged too, so a reading that was never saved can still be checked.
+  console.log("reading", JSON.stringify({ name, photos: images.length, allowed: places, searched, queries, pages: urls.length, reply: text.slice(0, 700) }));
   return reply(200, { text, searched, urls });
 });

@@ -99,6 +99,9 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 #home .dock{gap:5px}
 /* a recipe being saved is not being eaten: no amount, meal or place to pick */
 #result.rec .norec{display:none}
+.brandmiss{font-size:13px;line-height:1.25;font-weight:700;color:var(--warn)}
+.brandhit{font-size:12.5px;line-height:1.25;color:var(--muted);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+.brandmiss[hidden],.brandhit[hidden]{display:none}
 .recpics{display:flex;align-items:center;gap:6px;min-height:40px}
 .recpics label.chip{display:flex;align-items:center;cursor:pointer;flex:none}
 #recThumbs{display:flex;gap:3px;flex:1;min-width:0;overflow:hidden}
@@ -372,7 +375,9 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
         </div>
         <div class="q" id="rSrcBox">
           <div class="q-t">Where these numbers come from</div>
+          <div class="brandmiss" id="rBrandMiss" role="status" hidden></div>
           <div class="why" id="rWhy"></div>
+          <div class="brandhit" id="rBrandHit" hidden></div>
           <a class="ref" id="rRef" target="_blank" rel="noopener noreferrer" hidden></a>
         </div>
         <div class="q" id="rPartsBox" hidden>
@@ -711,7 +716,7 @@ function sourceInfo(d) {
   const src = d.source, host = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
   if (src === 'manual') return { text: 'Numbers you entered yourself.', link: null };
   let text = d.why || '';
-  if (src === 'recipe') return { text: 'One serving of your recipe. Each line below is that ingredient\'s share of one serving. ' + (text || 'Worked out from the ingredients you entered.'), link: null };
+  if (src === 'recipe') return { text: 'One serving of your recipe. ' + (text || 'Worked out from the ingredients you entered.'), link: null };
   if (src === 'repeat') {
     const when = d.lastDay ? ' from ' + new Date(d.lastDay + 'T12:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
     text = 'Same numbers as your entry' + when + '. ' + (text || 'How that entry was worked out was not recorded.');
@@ -733,6 +738,30 @@ function sourceInfo(d) {
 /* ---- what an estimate is made of: one line per ingredient ---- */
 const PKEYS = ['kcal', 'p', 'c', 'fib', 'f', 'alc'];
 /* The reader's ingredient list, made to add up to the totals. Dropped when it is too far off to trust. */
+/* The brands the user named, and for each whether its own numbers were really used. */
+function cleanBrands(raw) {
+  return (Array.isArray(raw) ? raw : []).slice(0, 6).map(x => {
+    const via = x && (x.via === 'label' || x.via === 'search') ? x.via : 'none';
+    return { name: String((x && x.name) || '').replace(/\s+/g, ' ').trim().slice(0, 40), via, found: !!(x && x.found === true) && via !== 'none',
+      per: String((x && x.per) || '').replace(/\s+/g, ' ').trim().slice(0, 60) };
+  }).filter(x => x.name);
+}
+/* Hold the reader to the facts: a label needs a photo, a search needs one to have really been run. */
+function checkBrands(list, hasPhoto, searched) {
+  return (Array.isArray(list) ? list : []).map(b => {
+    const ok = b.found && ((b.via === 'label' && hasPhoto) || (b.via === 'search' && searched));
+    return Object.assign({}, b, { found: !!ok, via: ok ? b.via : 'none' });
+  });
+}
+/* Two short lines for the check screen: brands whose own numbers were not found, then the ones that were. */
+function brandLines(list) {
+  const l = Array.isArray(list) ? list : [];
+  const miss = l.filter(b => !b.found), hit = l.filter(b => b.found);
+  return {
+    miss: miss.length ? miss.map(b => b.name).join(', ') + ': brand numbers not found. Generic values used' + (miss.length === 1 && miss[0].per ? ' (' + miss[0].per + ')' : '') + '.' : '',
+    hit: hit.length ? 'Brand numbers used: ' + hit.map(b => b.name + ' (' + (b.via === 'label' ? 'label' : 'looked up') + (b.per ? ', ' + b.per : '') + ')').join('; ') + '.' : ''
+  };
+}
 function cleanParts(raw, base) {
   const list = (Array.isArray(raw) ? raw : []).slice(0, 12).map(x => {
     const m = macro(x), o = { name: String((x && x.name) || '').trim().slice(0, 40) };
@@ -806,7 +835,8 @@ function normalize(raw) {
     from: Math.max(0, Math.round(num(raw.from))),
     dish: Math.max(0, Math.round(num(raw.dish))),
     scale: raw.scale === 'dish' || raw.scale === 'hand' ? raw.scale : 'none',
-    place: raw.place == null ? '' : String(raw.place).slice(0, 60)
+    place: raw.place == null ? '' : String(raw.place).slice(0, 60),
+    brands: cleanBrands(raw.brands)
   };
 }
 
@@ -908,7 +938,8 @@ function perServing(d, n) {
   n = Math.max(1, Math.round(num(n)) || 1);
   KEYS.forEach(k => { d.base[k] = num(d.base[k]) / n; });
   d.low = num(d.low) / n; d.high = num(d.high) / n;
-  d.parts = (Array.isArray(d.parts) ? d.parts : []).map(x => { const o = { name: x.name }; PKEYS.forEach(k => { o[k] = num(x[k]) / n; }); return o; });
+  /* each line names the batch amount, so say it is one serving's share of it */
+  d.parts = (Array.isArray(d.parts) ? d.parts : []).map(x => { const o = { name: (n > 1 ? '1/' + n + ' of ' : '') + x.name }; PKEYS.forEach(k => { o[k] = num(x[k]) / n; }); return o; });
   d.basis = recipeBasis(n); d.fraction = 1; d.count = 1; d.serving = ''; d.questions = [];
   return d;
 }
@@ -1267,7 +1298,7 @@ function buildPrompt(hint, now, hasPhoto, known) {
     '',
     '"ask": this app can go back and forth with the user, so ask when asking would make the numbers better. When this is a prepared or mixed food and the things you cannot tell could together change kcal by 50 or more (raw or cooked weight, which cut or fat ratio, cheese, sauce or dressing, cooking fat, bun or bread, sugary or diet mixer, drink size), add up to 3 questions, the ones that narrow it most, like [{"q":"Is 1/2 lb the raw patty weight?","options":["Raw patty","Cooked patty","Whole burger","Not sure"]}]. Each "q" is under 60 characters. Each has 2 to 5 options, each under 22 characters, and the last option is always "Not sure". Still give your best estimate in the numbers now, and let low_kcal and high_kcal show how wide the doubt is. Set "ask" to [] for a single plain food with a stated amount, a packaged food with a readable label, a published brand or menu item, or when nothing left could move it by 50. Never ask about amounts of vegetables or fruit, never ask how much was eaten when the amount was stated, and never ask something already answered below.',
     talkLines(known),
-    known && known.recipe ? 'RECIPE: the user is saving a recipe for later, not logging something eaten now. Work out the WHOLE batch from the ingredients listed: "basis" must be "the whole recipe", and every number and every "parts" line is for the whole batch. The app divides by the ' + Math.round(num(known.recipe.serves)) + ' servings it makes, so do not divide yourself. Set "name" to "' + clean(known.recipe.name) + '". Give one "parts" line per ingredient, at most 12, each starting with its amount. Treat amounts as raw, as bought, unless the user says cooked. Count cooking fat that stays in the food. Set "usual" to null, "place" to null, default_fraction to 1 and source to "estimate". Use "ask" when an answer could change ONE SERVING by 50 kcal or more: an ingredient with no amount, a fat percentage or cut of meat, drained or not, full-fat or reduced, how much oil. Do not ask how much the user ate.'
+    known && known.recipe ? 'RECIPE: the user is saving a recipe for later, not logging something eaten now. Work out the WHOLE batch from the ingredients listed: "basis" must be "the whole recipe", and every number and every "parts" line is for the whole batch. The app divides by the ' + Math.round(num(known.recipe.serves)) + ' servings it makes, so do not divide yourself. Set "name" to "' + clean(known.recipe.name) + '". Give one "parts" line per ingredient, at most 12, each starting with its amount. Treat amounts as raw, as bought, unless the user says cooked. Count cooking fat that stays in the food. Set "usual" to null, "place" to null, default_fraction to 1 and source to "estimate". Use "ask" when an answer could change ONE SERVING by 50 kcal or more: an ingredient with no amount, a fat percentage or cut of meat, drained or not, full-fat or reduced, how much oil. Do not ask how much the user ate. In "why", name the source of each main ingredient and do not mention the batch or the servings.'
       + (hasPhoto ? ' PHOTOS: the photos show the ingredients of this recipe: packages, labels or the foods themselves, possibly several in one photo. Use every ingredient shown in any photo together with any the user typed; when both describe the same ingredient, the typed amount wins. Read Nutrition Facts panels and package sizes where they can be read. If no amount is typed for a packaged ingredient, assume the whole package went in and ask about it in "ask" when that is doubtful. Add a "parts" array, one line per ingredient, each like {"name":"1 lb ground turkey","kcal":680,"protein_g":88,"carbs_g":0,"fiber_g":0,"fat_g":32,"alcohol_g":0}; the parts must add up to the totals. Ignore the hand and dish sizing rules.' : '') : '',
     '',
     'default_fraction is the share of the basis most likely eaten: 0.25, 0.33, 0.5, 0.67 or 1. Use 1 unless the photo shows otherwise.',
@@ -1277,6 +1308,7 @@ function buildPrompt(hint, now, hasPhoto, known) {
     hasPhoto ? scaleLines(known && known.hand, known && known.dishes).join('\n') : '',
     '',
     hasPhoto ? '' : 'Because this is estimated from a description: when it has more than one ingredient or component, add a "parts" array with one entry per ingredient (at most 8), each like {"name":"1/2 avocado","kcal":120,"protein_g":1.5,"carbs_g":6,"fiber_g":5,"fat_g":11,"alcohol_g":0}. Put the amount in the name. Each part covers its share of the basis, and the parts must add up to the totals. A single food has no parts.',
+    'BRANDS: when the user names a brand or maker for a food or for any ingredient (for example "Kewpie mayo", "Chobani yogurt") and that product\'s own Nutrition Facts panel is not readable in a photo, you must run a web search for that brand\'s published nutrition before you answer, and use what it returns. This holds for every named brand, also inside a recipe or a mixed dish, and it overrides any rule above that says not to search. Then add a key "brands": one entry for every brand the user named or whose label you read, like {"name":"Kewpie mayonnaise","found":true,"via":"search","per":"100 kcal per 1 tbsp (14 g)"}. "via" is "label" when you read its Nutrition Facts panel in a photo, "search" when the numbers came from a page the search returned in this reply, and "none" otherwise. "found" is true only for "label" or "search". When it is false you may fall back on standard reference values for the generic food, with "per" giving the generic value you used, and "why" must begin by saying so, for example "Kewpie not found; used generic mayonnaise." Never present generic or remembered numbers as a brand\'s own. With no brand named and no label read, "brands" is [].',
     'Also add three keys that say where the numbers come from. "why": one or two plain sentences, at most 200 characters, naming the source and the amount it is per, for example "Nutrition Facts panel in the photo: 50 kcal per 1 oz serving, 2.5 servings." or "Standard reference values for nonfat milk, about 83 kcal per cup (USDA)." or "Published menu nutrition for a 6-inch turkey sub." Be honest: when the numbers come from your general knowledge of standard reference values and not from a label or a page you looked up, say "standard reference values" and do not name a page. "ref_term": a short food-database search term for the main food, such as "milk, nonfat" or the brand and product name. "ref_url": only when you used web search and took the numbers from a page it returned, that page\'s exact URL; otherwise null. Never write a URL from memory.',
     'Reply with only one JSON object in this shape:',
     '{"name":"Grilled chicken salad","source":"estimate","basis":"the bowl shown","kcal":410,"protein_g":38,"carbs_g":14,"fiber_g":5,"fiber_soluble_g":1.5,"fiber_insoluble_g":3.5,"fat_g":22,"alcohol_g":0,"saturated_fat_g":4,"added_sugar_g":2,"low_kcal":340,"high_kcal":520,"default_fraction":1,"serving_size":null,"servings_per_package":null,"basis_servings":null,"usual":null,"place":null,"dish":null,"scale":"none","questions":[],"ask":[{"q":"Which dressing?","options":["None","Vinaigrette","Ranch or creamy","Not sure"]}]}'
@@ -1284,7 +1316,7 @@ function buildPrompt(hint, now, hasPhoto, known) {
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = { perServing, recipeHint, recipeUsuals, allUsuals, recipeBasis, normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, servingOf, servingText, splitUnits, usualPick, withExtra, perText, cleanParts, partsNow, sourceInfo, checkedUrl, usdaLink, unitOf, adjustPrompt, applyAdjust, talkLines, mergeTalk, placeFor, metersApart, calcTargets, macroBreakdown, MACROS, netCarbs, manualDraft, nearest, parseLoose, metersBetween, scaleLines };
+  module.exports = { cleanBrands, checkBrands, brandLines, perServing, recipeHint, recipeUsuals, allUsuals, recipeBasis, normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, servingOf, servingText, splitUnits, usualPick, withExtra, perText, cleanParts, partsNow, sourceInfo, checkedUrl, usdaLink, unitOf, adjustPrompt, applyAdjust, talkLines, mergeTalk, placeFor, metersApart, calcTargets, macroBreakdown, MACROS, netCarbs, manualDraft, nearest, parseLoose, metersBetween, scaleLines };
   return;
 }
 
@@ -1523,6 +1555,7 @@ async function startReading(files, hint, from, talk) {
     const d = normalize(raw);
     d.refUrl = checkedUrl(d.refUrl, raw && raw._urls);   /* only a page the search really returned */
     d.searched = !!(raw && raw._searched);              /* a fact from the server, not the reader's word */
+    d.brands = checkBrands(d.brands, files.length > 0, d.searched);
     const hit = near.find(n => n.name.toLowerCase() === d.place.trim().toLowerCase());
     const said = [hint, state.talk && state.talk.more, state.talk ? state.talk.qa.map(x => x.a).join(' ') : ''].join(' ').toLowerCase();
     const named = d.place.trim().slice(0, 60);
@@ -1667,6 +1700,9 @@ function renderResult() {
   const v = compute(d);
   $('fixOpen').textContent = state.editing ? 'Change' : 'Not right';
   $('result').classList.toggle('rec', !!state.recipe);
+  const bl = brandLines(d.brands);
+  $('rBrandMiss').textContent = bl.miss; $('rBrandMiss').hidden = !bl.miss;
+  $('rBrandHit').textContent = bl.hit; $('rBrandHit').hidden = !bl.hit;
   $('confirm').textContent = state.recipe ? 'Save recipe' : state.editing ? 'Save changes'
     : (state.day === today() ? 'Add to today' : 'Add to ' + dayWords(state.day)[1]);
   const th = $('rThumb'); th.hidden = !state.urls.length; if (state.urls.length) th.src = state.urls[0];
@@ -1733,7 +1769,7 @@ async function saveRecipe() {
   const d = state.draft, rec = state.recipe; if (!d || !rec) return;
   const v = compute(d), r1 = x => Math.round(x * 10) / 10;
   const item = { id: 'r' + Date.now().toString(36), name: String(d.name).slice(0, 50), serves: rec.serves, basis: d.basis, at: Date.now(), day: today(),
-    text: String(rec.text).slice(0, 1500),
+    text: String(rec.text).slice(0, 1500), photos: state.files.length, brands: Array.isArray(d.brands) ? d.brands : [],
     low: r1(v.low), high: r1(v.high), why: String(d.why || '').slice(0, 240), refTerm: d.refTerm || '',
     parts: partsNow(d).map(x => { const o = { name: x.name }; PKEYS.forEach(k => { o[k] = r1(x[k]); }); return o; }) };
   KEYS.forEach(k => { item[k] = r1(v[k]); });
@@ -1766,6 +1802,7 @@ async function confirmDraft() {
     kcal: r1(v.kcal), p: r1(v.p), c: r1(v.c), fib: r1(v.fib), fs: r1(v.fs), fi: r1(v.fi), f: r1(v.f), alc: r1(v.alc), sf: r1(v.sf), as: r1(v.as), low: r1(v.low), high: r1(v.high),
     why: d.why || '', refTerm: d.refTerm || '', refUrl: d.refUrl || '', lastDay: d.lastDay || '',
     searched: typeof d.searched === 'boolean' ? d.searched : null,
+    brands: Array.isArray(d.brands) ? d.brands : [],
     parts: partsNow(d).map(x => { const o = { name: x.name }; PKEYS.forEach(k => { o[k] = r1(x[k]); }); return o; })
   };
   const btn = $('confirm'); btn.disabled = true;
