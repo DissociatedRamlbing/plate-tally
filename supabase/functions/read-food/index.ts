@@ -1,5 +1,5 @@
 // Plate Tally photo reader.
-// Takes the app's prompt and up to three photos from a user whose name is on the name list,
+// Takes the app's prompt and up to six photos from a user whose name is on the name list,
 // asks Claude to read them, and returns Claude's reply. The Anthropic key lives
 // only here, as the ANTHROPIC_API_KEY secret of this Supabase project.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
@@ -57,7 +57,7 @@ Deno.serve(async (req: Request) => {
   const prompt = typeof body.prompt === "string" ? body.prompt : "";
   if (!prompt || prompt.length > MAX_PROMPT) return reply(400, { code: "invalid_request" });
 
-  const images = (Array.isArray(body.images) ? body.images : []).slice(0, 3);
+  const images = (Array.isArray(body.images) ? body.images : []).slice(0, 6); // six for a recipe's ingredients, three otherwise (the app decides)
   const content: unknown[] = [];
   for (const im of images) {
     const type = im && typeof im.media_type === "string" ? im.media_type : "";

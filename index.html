@@ -99,7 +99,12 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 #home .dock{gap:5px}
 /* a recipe being saved is not being eaten: no amount, meal or place to pick */
 #result.rec .norec{display:none}
-#recipe textarea{padding:8px 10px;border:1.5px solid var(--ink);background:transparent;width:100%;font:inherit;font-size:16px;line-height:1.25;resize:none;flex:1 1 96px;min-height:72px}
+.recpics{display:flex;align-items:center;gap:6px;min-height:40px}
+.recpics label.chip{display:flex;align-items:center;cursor:pointer;flex:none}
+#recThumbs{display:flex;gap:3px;flex:1;min-width:0;overflow:hidden}
+#recThumbs img{width:28px;height:36px;object-fit:cover;border:1.5px solid var(--ink);flex:none}
+#recPicsClear[hidden]{display:none}
+#recipe textarea{padding:8px 10px;border:1.5px solid var(--ink);background:transparent;width:100%;font:inherit;font-size:16px;line-height:1.25;resize:none;flex:1 1 80px;min-height:60px}
 #home #addOpen,#home #libShoot,#home #shoot{white-space:normal;text-align:center;line-height:1.1;padding:0 4px;font-size:15px}
 label.secondary{display:flex;align-items:center;justify-content:center;cursor:pointer;white-space:nowrap}
 .primary{flex:1;display:flex;align-items:center;justify-content:center;height:54px;background:var(--accent);
@@ -621,7 +626,13 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
     <label class="vh" for="recName">Recipe name</label>
     <input id="recName" type="text" maxlength="50" placeholder="Recipe name, e.g. Turkey chili" autocomplete="off">
     <label class="vh" for="recText">Ingredients with amounts</label>
-    <textarea id="recText" maxlength="1500" placeholder="Ingredients with amounts, one per line&#10;1 lb 93% lean ground turkey&#10;1 can black beans, drained&#10;1 tbsp olive oil"></textarea>
+    <textarea id="recText" maxlength="1500" placeholder="Ingredients with amounts, one per line, or add photos of them&#10;1 lb 93% lean ground turkey&#10;1 can black beans, drained"></textarea>
+    <div class="recpics">
+      <label class="chip" id="recPick" for="pickRec" role="button" tabindex="0">Add photos</label>
+      <span id="recThumbs"></span>
+      <button class="chip" id="recPicsClear" type="button" hidden>Clear</button>
+      <input class="vh" id="pickRec" type="file" accept="image/*" multiple>
+    </div>
     <div class="q-t" id="recServT">How many servings does it make?</div>
     <div class="chips" id="recServ" role="group" aria-labelledby="recServT"></div>
     <p class="note" id="recNote" role="status"></p>
@@ -904,7 +915,7 @@ function perServing(d, n) {
 /* What the reader is told about a recipe: its name, its ingredients on one line, how many servings. */
 function recipeHint(r) {
   return 'Recipe: ' + String(r.name).trim() + '. Ingredients for the whole batch: '
-    + String(r.text).split(/\r?\n/).map(s => s.trim()).filter(Boolean).join('; ') + '. Makes ' + r.serves + (r.serves === 1 ? ' serving.' : ' servings.');
+    + (String(r.text).split(/\r?\n/).map(s => s.trim()).filter(Boolean).join('; ') || 'shown in the photos') + '. Makes ' + r.serves + (r.serves === 1 ? ' serving.' : ' servings.');
 }
 /* A saved recipe in the shape of a usual food, so it can be picked, matched and described like one. */
 function recipeUsuals(recipes) {
@@ -1256,7 +1267,8 @@ function buildPrompt(hint, now, hasPhoto, known) {
     '',
     '"ask": this app can go back and forth with the user, so ask when asking would make the numbers better. When this is a prepared or mixed food and the things you cannot tell could together change kcal by 50 or more (raw or cooked weight, which cut or fat ratio, cheese, sauce or dressing, cooking fat, bun or bread, sugary or diet mixer, drink size), add up to 3 questions, the ones that narrow it most, like [{"q":"Is 1/2 lb the raw patty weight?","options":["Raw patty","Cooked patty","Whole burger","Not sure"]}]. Each "q" is under 60 characters. Each has 2 to 5 options, each under 22 characters, and the last option is always "Not sure". Still give your best estimate in the numbers now, and let low_kcal and high_kcal show how wide the doubt is. Set "ask" to [] for a single plain food with a stated amount, a packaged food with a readable label, a published brand or menu item, or when nothing left could move it by 50. Never ask about amounts of vegetables or fruit, never ask how much was eaten when the amount was stated, and never ask something already answered below.',
     talkLines(known),
-    known && known.recipe ? 'RECIPE: the user is saving a recipe for later, not logging something eaten now. Work out the WHOLE batch from the ingredients listed: "basis" must be "the whole recipe", and every number and every "parts" line is for the whole batch. The app divides by the ' + Math.round(num(known.recipe.serves)) + ' servings it makes, so do not divide yourself. Set "name" to "' + clean(known.recipe.name) + '". Give one "parts" line per ingredient, at most 12, each starting with its amount. Treat amounts as raw, as bought, unless the user says cooked. Count cooking fat that stays in the food. Set "usual" to null, "place" to null, default_fraction to 1 and source to "estimate". Use "ask" when an answer could change ONE SERVING by 50 kcal or more: an ingredient with no amount, a fat percentage or cut of meat, drained or not, full-fat or reduced, how much oil. Do not ask how much the user ate.' : '',
+    known && known.recipe ? 'RECIPE: the user is saving a recipe for later, not logging something eaten now. Work out the WHOLE batch from the ingredients listed: "basis" must be "the whole recipe", and every number and every "parts" line is for the whole batch. The app divides by the ' + Math.round(num(known.recipe.serves)) + ' servings it makes, so do not divide yourself. Set "name" to "' + clean(known.recipe.name) + '". Give one "parts" line per ingredient, at most 12, each starting with its amount. Treat amounts as raw, as bought, unless the user says cooked. Count cooking fat that stays in the food. Set "usual" to null, "place" to null, default_fraction to 1 and source to "estimate". Use "ask" when an answer could change ONE SERVING by 50 kcal or more: an ingredient with no amount, a fat percentage or cut of meat, drained or not, full-fat or reduced, how much oil. Do not ask how much the user ate.'
+      + (hasPhoto ? ' PHOTOS: the photos show the ingredients of this recipe: packages, labels or the foods themselves, possibly several in one photo. Use every ingredient shown in any photo together with any the user typed; when both describe the same ingredient, the typed amount wins. Read Nutrition Facts panels and package sizes where they can be read. If no amount is typed for a packaged ingredient, assume the whole package went in and ask about it in "ask" when that is doubtful. Add a "parts" array, one line per ingredient, each like {"name":"1 lb ground turkey","kcal":680,"protein_g":88,"carbs_g":0,"fiber_g":0,"fat_g":32,"alcohol_g":0}; the parts must add up to the totals. Ignore the hand and dish sizing rules.' : '') : '',
     '',
     'default_fraction is the share of the basis most likely eaten: 0.25, 0.33, 0.5, 0.67 or 1. Use 1 unless the photo shows otherwise.',
     '',
@@ -1319,7 +1331,7 @@ function toJpeg(file) {
   });
 }
 const ai = {
-  fn: true, maxImages: 3, ready: Promise.resolve(),
+  fn: true, maxImages: 6, ready: Promise.resolve(),
   /* Send a prompt and photos to the server function; get Claude's reply as JSON. */
   async call(prompt, files, signal, search) {
     const images = await Promise.all(files.slice(0, this.maxImages).map(toJpeg));
@@ -1733,7 +1745,7 @@ async function saveRecipe() {
     if (d.talk && d.talk.qa.length) state.answers = mergeTalk(state.answers, d.name, d.talk.qa, '');
     await savePrefs();
     state.draft = null; state.alt = null; freeUrls();
-    $('recName').value = ''; $('recText').value = ''; recForm.serves = 0;
+    $('recName').value = ''; $('recText').value = ''; recForm.serves = 0; recForm.files = [];
     renderHome(); show('home');
     note('homeNote', 'Saved ' + item.name + ' with your usual foods. Nothing was added to today.');
   } catch (e) {
@@ -2299,7 +2311,7 @@ const picked = (id, max, then) => $(id).addEventListener('change', e => {
 picked('pick', 1, files => { state.editing = null; state.recipe = null; state.fromLib = false; const hint = state.restHint; state.restHint = ''; startReading(files, hint); });
 /* a photo from the library was taken some other time and place: never a restaurant lookup */
 picked('pickLib', 3, files => { state.editing = null; state.recipe = null; state.fromLib = true; noRest(); startReading(files, ''); });
-picked('pickMore', 1, files => startReading(state.files.concat(files).slice(0, 3), state.hint, 'fix'));
+picked('pickMore', 1, files => startReading(state.files.concat(files).slice(0, state.recipe ? REC_PHOTOS : 3), state.hint, 'fix'));
 
 async function openAdd() {
   $('desc').value = ''; note('addNote', '');
@@ -2325,21 +2337,40 @@ async function openAdd() {
 $('addOpen').addEventListener('click', openAdd);
 
 /* ----- the Recipe sheet: name, ingredients, servings. Worked out now, saved with the usual foods, eaten later. ----- */
-const recForm = { serves: 0 };
+const REC_PHOTOS = 6;
+const recForm = { serves: 0, files: [], urls: [] };
+function renderRecPics() {
+  recForm.urls.forEach(u => URL.revokeObjectURL(u)); recForm.urls = [];
+  const box = $('recThumbs'); box.textContent = '';
+  recForm.files.forEach(f => { const u = URL.createObjectURL(f); recForm.urls.push(u); const img = document.createElement('img'); img.alt = 'Ingredient photo'; img.src = u; box.append(img); });
+  $('recPicsClear').hidden = !recForm.files.length;
+  $('recPick').textContent = !recForm.files.length ? 'Add photos' : recForm.files.length >= REC_PHOTOS ? REC_PHOTOS + ' photos' : 'Add more';
+}
+$('pickRec').addEventListener('change', e => {
+  const got = Array.from(e.target.files || []); e.target.value = '';
+  if (!got.length) return;
+  const room = REC_PHOTOS - recForm.files.length;
+  recForm.files = recForm.files.concat(got.slice(0, Math.max(0, room)));
+  renderRecPics();
+  note('recNote', got.length > room ? 'Up to ' + REC_PHOTOS + ' photos. Put several ingredients in one photo if you need more.' : '', got.length > room);
+});
+$('recPick').addEventListener('click', e => { if (recForm.files.length >= REC_PHOTOS) { e.preventDefault(); note('recNote', 'Up to ' + REC_PHOTOS + ' photos. Tap Clear to start over.', true); } });
+labelKey($('recPick'), 'pickRec');
+$('recPicsClear').addEventListener('click', () => { recForm.files = []; renderRecPics(); note('recNote', ''); });
 function renderRecServ() {
   const box = $('recServ'); box.textContent = '';
   RECIPE_SERVES.forEach(n => box.append(chip(String(n), recForm.serves === n, () => { recForm.serves = n; renderRecServ(); })));
 }
-$('recOpen').addEventListener('click', () => { note('recNote', ''); renderRecServ(); $('recipe').classList.add('on'); });
+$('recOpen').addEventListener('click', () => { note('recNote', ''); renderRecServ(); renderRecPics(); $('recipe').classList.add('on'); });
 $('recClose').addEventListener('click', closeSheets);
 $('recGo').addEventListener('click', () => {
   const name = $('recName').value.trim(), text = $('recText').value.trim();
   if (!name) { note('recNote', 'Give the recipe a name.', true); $('recName').focus(); return; }
-  if (text.length < 3) { note('recNote', 'List the ingredients with amounts.', true); $('recText').focus(); return; }
+  if (text.length < 3 && !recForm.files.length) { note('recNote', 'List the ingredients with amounts, or add photos of them.', true); return; }
   if (!recForm.serves) { note('recNote', 'Pick how many servings it makes.', true); return; }
   closeSheets(); state.editing = null; state.fromLib = false; state.alt = null; noRest(); freeUrls();
   state.recipe = { name, text, serves: recForm.serves };
-  startReading([], recipeHint(state.recipe), 'recipe');
+  startReading(recForm.files.slice(), recipeHint(state.recipe), 'recipe');
 });
 $('addClose').addEventListener('click', closeSheets);
 
@@ -2408,7 +2439,7 @@ $('confirm').addEventListener('click', confirmDraft);
 $('mealBack').addEventListener('click', () => show('home'));
 $('fixOpen').addEventListener('click', () => {
   $('hint').value = '';
-  $('fixMore').hidden = !!state.editing || !state.files.length || state.files.length >= 3;
+  $('fixMore').hidden = !!state.editing || !state.files.length || state.files.length >= (state.recipe ? REC_PHOTOS : 3);
   $('fixRetake').hidden = !!state.editing || !!state.recipe;
   $('fixDrop').textContent = state.editing ? 'Cancel edit' : 'Discard';
   $('fixTitle').textContent = state.editing ? 'Change this food' : 'What should change?';
