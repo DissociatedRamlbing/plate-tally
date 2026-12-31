@@ -12,7 +12,7 @@
 <title>Plate Tally</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=Public+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=Public+Sans:wght@400;500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
 /* Layout idea: the whole app is one nutrition-facts label. Heavy rules, condensed numerals,
    one screen per step, nothing scrolls. Accent is used only for the primary action. */
@@ -666,7 +666,7 @@ label.secondary{display:flex;align-items:center;justify-content:center;cursor:po
   </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js"></script>
+<script src="vendor-supabase.js"></script>
 <script>
 (() => {
 'use strict';
@@ -1325,7 +1325,8 @@ const SUPABASE_URL = 'https://fshrvjskhmxaacswnjax.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_Tcq2hsgqMdWfcqyQUTutLg_8dyTYk8L';   /* publishable: safe to ship */
 const READ_URL = SUPABASE_URL + '/functions/v1/read-food';
 const NEAR_URL = SUPABASE_URL + '/functions/v1/near-food';
-const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+/* if the database library did not load, the app still opens; every call fails like a lost connection */
+const sb = window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY) : { rpc: () => Promise.reject({ code: 'no_library' }) };
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej({ code: 'timeout' }), ms))]);
 const ok = r => { if (r.error) throw r.error; return r.data; };
 const stamp = () => new Date().toISOString();
@@ -2722,10 +2723,34 @@ $('acctOut').addEventListener('click', () => {
 (() => {
   let saved = '';
   try { saved = localStorage.getItem('platetally.name') || ''; } catch (e) { /* none */ }
-  if (saved) enter(saved, true); else show('signin');
+  if (!saved) { show('signin'); return; }
+  /* a name this phone already knows: open at once from what is kept here, and check the name list in the
+     background, so a missing or weak connection never holds the app on a blank screen */
+  let shown = '';
+  try { shown = localStorage.getItem('platetally.display') || ''; } catch (e) { /* none */ }
+  start(String(saved).trim().toLowerCase(), shown || saved);
+  store.check(saved).then(d => {
+    if (d) { state.email = d; try { localStorage.setItem('platetally.display', d); } catch (e) { /* fine */ } return; }
+    try { localStorage.removeItem('platetally.name'); } catch (e) { /* reload shows the name screen either way */ }
+    location.reload();   /* the name is no longer on the list */
+  }).catch(() => { /* no connection: stay open */ });
 })();
 /* keep a copy of the app on the phone so it opens with no connection */
-if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+  /* the copy on the phone opens first; when a newer one has been fetched, switch to it if nothing is in progress */
+  const idle = () => started && $('home').classList.contains('on') && !document.querySelector('.fix.on') && !state.draft && !state.pendItem && !state.catching;
+  let newer = false;
+  const useNewer = () => {
+    if (!newer || document.hidden || !idle()) return;
+    let last = 0; try { last = Number(sessionStorage.getItem('platetally.reloaded')) || 0; } catch (e) { /* none */ }
+    if (Date.now() - last < 30000) return;
+    try { sessionStorage.setItem('platetally.reloaded', String(Date.now())); } catch (e) { return; }
+    location.reload();
+  };
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.type === 'updated') { newer = true; setTimeout(useNewer, 1500); } });
+  document.addEventListener('visibilitychange', useNewer);
+}
 })();
 </script>
 </body>
