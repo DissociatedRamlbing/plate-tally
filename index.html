@@ -1316,7 +1316,7 @@ function buildPrompt(hint, now, hasPhoto, known) {
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = { cleanBrands, checkBrands, brandLines, perServing, recipeHint, recipeUsuals, allUsuals, recipeBasis, normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, servingOf, servingText, splitUnits, usualPick, withExtra, perText, cleanParts, partsNow, sourceInfo, checkedUrl, usdaLink, unitOf, adjustPrompt, applyAdjust, talkLines, mergeTalk, placeFor, metersApart, calcTargets, macroBreakdown, MACROS, netCarbs, manualDraft, nearest, parseLoose, metersBetween, scaleLines };
+  module.exports = { editDraft, cleanBrands, checkBrands, brandLines, perServing, recipeHint, recipeUsuals, allUsuals, recipeBasis, normalize, compute, totals, mealForHour, dayKey, shiftDay, buildPrompt, FRACS, usuals, mergeAnswers, draftFrom, servingOf, servingText, splitUnits, usualPick, withExtra, perText, cleanParts, partsNow, sourceInfo, checkedUrl, usdaLink, unitOf, adjustPrompt, applyAdjust, talkLines, mergeTalk, placeFor, metersApart, calcTargets, macroBreakdown, MACROS, netCarbs, manualDraft, nearest, parseLoose, metersBetween, scaleLines };
   return;
 }
 
@@ -1895,19 +1895,25 @@ function renderMeal() {
 
 function openEdit(e) {
   freeUrls(); state.files = []; state.alt = null; state.editing = e.id;
-  state.draft = {
-    name: e.name, source: SOURCES[e.source] ? e.source : 'estimate', basis: 'what you logged',
-    base: { kcal: num(e.kcal), p: num(e.p), c: num(e.c), fib: num(e.fib), fs: num(e.fs), fi: num(e.fi), f: num(e.f), alc: num(e.alc),
-      sf: num(e.sf), as: num(e.as) },
-    low: num(e.low) || num(e.kcal), high: num(e.high) || num(e.kcal),
-    questions: [], fraction: 1, count: 1, meal: e.meal,
+  state.draft = editDraft(e);
+  renderResult(); note('resNote', ''); show('result');
+}
+/* An entry opened for editing. When its serving is known (2 x 1 cup), the screen works in that serving,
+   so it says what the amount is; otherwise it can only offer a share of what was logged. */
+function editDraft(e) {
+  const units = (num(e.fraction) || 1) * (num(e.count) || 1), sp = realBasis(e) ? splitUnits(units) : null, per = sp ? units : 1;
+  return {
+    name: e.name, source: SOURCES[e.source] ? e.source : 'estimate', basis: sp ? String(e.basis) : 'what you logged',
+    base: { kcal: num(e.kcal) / per, p: num(e.p) / per, c: num(e.c) / per, fib: num(e.fib) / per, fs: num(e.fs) / per, fi: num(e.fi) / per, f: num(e.f) / per, alc: num(e.alc) / per,
+      sf: num(e.sf) / per, as: num(e.as) / per },
+    low: (num(e.low) || num(e.kcal)) / per, high: (num(e.high) || num(e.kcal)) / per,
+    questions: [], fraction: sp ? sp.fraction : 1, count: sp ? sp.count : 1, meal: e.meal,
     why: e.why || '', refTerm: e.refTerm || '', refUrl: e.refUrl || '', lastDay: e.lastDay || '',
-    unit: realBasis(e) ? { basis: String(e.basis), units: (num(e.fraction) || 1) * (num(e.count) || 1) } : null,
+    unit: !sp && realBasis(e) ? { basis: String(e.basis), units } : null,
     where: { name: e.place || '', kind: e.placeKind || (e.place ? 'restaurant' : '') },
     searched: typeof e.searched === 'boolean' ? e.searched : undefined,
-    parts: Array.isArray(e.parts) ? e.parts : []
+    parts: (Array.isArray(e.parts) ? e.parts : []).map(x => { const o = { name: x.name }; PKEYS.forEach(k => { o[k] = num(x[k]) / per; }); return o; })
   };
-  renderResult(); note('resNote', ''); show('result');
 }
 
 function readForm() {
